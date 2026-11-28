@@ -1,4 +1,4 @@
-// The Signal feed on the Overview: a bar pinned to the bottom of the page column that scrolls the open events, an
+// The Ticker feed on the Overview: a bar pinned to the bottom of the page column that scrolls the open events, an
 // unusual market move and the latest findings past continuously. It pauses while hovered or focused; with reduced
 // motion it stands still and scrolls by hand. It renders into the shell's foot slot (#v2-foot, under the main area), so
 // it never covers the page and only the Overview has it.
@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
 import type { Overview } from "../../api/overview";
 import { ago } from "../../format";
 import { eventTitle } from "../../plain";
-import "../../styles/v2/signal-feed.css";
+import "../../styles/v2/ticker-feed.css";
 
 interface Entry { key: string; to: string; tag: string; tone: "ok" | "crit" | "warn" | "info"; text: string; meta?: string }
 
@@ -16,7 +16,7 @@ interface Entry { key: string; to: string; tag: string; tone: "ok" | "crit" | "w
 const undated = (t: string) =>
   t.replace(/\s*[([]?\s*[-–—|,]?\s*(?:\w{3,9}\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+\w{3,9}\.?,?\s+\d{4}|\d{4}-\d{2}-\d{2})\s*[)\]]?\s*$/, "") || t;
 
-export function SignalFeed({ ov, now }: { ov: Overview; now: Date }) {
+export function TickerFeed({ ov, now }: { ov: Overview; now: Date }) {
   const entries = useMemo<Entry[]>(() => {
     const list: Entry[] = [];
     const moved = (ov.markets ?? []).filter(m => m.state === "moved");
@@ -52,10 +52,10 @@ export function SignalFeed({ ov, now }: { ov: Overview; now: Date }) {
   ));
 
   return createPortal(
-    <div className="v2-feed" role="region" aria-label="Signal feed: latest events, market moves and findings">
+    <div className="v2-feed" role="region" aria-label="Ticker feed: latest events, market moves and findings">
       <Link to="/findings" className="v2-feed__badge" title={tone === "ok" ? "View all findings" : "Updates are behind. View all findings"}>
         <span className={`v2-feed__dot is-${tone}`} aria-hidden="true" />
-        <span>SIGNAL FEED</span>
+        <span>TICKER FEED</span>
       </Link>
       <div className="v2-feed__view">
         {/* two copies side by side; the track moves left by one copy and starts over, so the loop has no seam */}

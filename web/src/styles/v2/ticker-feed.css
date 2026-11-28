@@ -1,4 +1,4 @@
-/* AMIRI Agent UI v2: the Signal feed (components/v2/SignalFeed.tsx), a bar pinned under the Overview's main area that
+/* AMIRI Agent UI v2: the Ticker feed (components/v2/TickerFeed.tsx), a bar pinned under the Overview's main area that
    scrolls continuously; it pauses on hover and focus and stands still with reduced motion. */
 .v2-foot { flex: none; }
 .v2-foot:empty { display: none; }
