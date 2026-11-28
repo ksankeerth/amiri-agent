@@ -25,8 +25,8 @@ test("the headline is picked in the order alerts, open events, all clear, update
 });
 
 test("the headline's words", () => {
-  assert.deepEqual(headlineText("alerts", 3), { hot: "3 alerts", rest: "need your teams" });
-  assert.deepEqual(headlineText("alerts", 1), { hot: "1 alert", rest: "needs your teams" });
+  assert.deepEqual(headlineText("alerts", 3), { hot: "3 alerts", rest: "need your attention" });
+  assert.deepEqual(headlineText("alerts", 1), { hot: "1 alert", rest: "needs your attention" });
   assert.deepEqual(headlineText("quiet", 0), { rest: "No alerts for your teams" });
   assert.deepEqual(headlineText("clear", 0), { rest: "All clear" });
   assert.deepEqual(headlineText("stopped", 0), { rest: "Nothing open right now" });

@@ -37,10 +37,10 @@ export function headlineKind(i: HeadlineIn): HeadlineKind {
   if (i.events > 0) return "quiet";
   return i.tickOk ? "clear" : "stopped";
 }
-/** The hero's two lines: `hot` is the red part ("3 alerts"), `rest` the rest ("need your teams"). */
+/** The hero's two lines: `hot` is the red part ("3 alerts"), `rest` the rest ("need your attention"). */
 export function headlineText(kind: HeadlineKind, alerts: number): { hot?: string; rest: string } {
   switch (kind) {
-    case "alerts": return { hot: plural(alerts, "alert"), rest: alerts === 1 ? "needs your teams" : "need your teams" };
+    case "alerts": return { hot: plural(alerts, "alert"), rest: alerts === 1 ? "needs your attention" : "need your attention" };
     case "quiet": return { rest: "No alerts for your teams" };
     case "clear": return { rest: "All clear" };
     case "stopped": return { rest: "Nothing open right now" };
