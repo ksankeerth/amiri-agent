@@ -324,6 +324,7 @@ export function Shell({ inst, children }: { inst: Installation; children: ReactN
             </header>
             <BusyLine />
             <main className="v2-main" id="main" tabIndex={-1}>{children}</main>
+            <div className="v2-foot" id="v2-foot" />
           </div>
 
           {goOpen && <GoTo pages={pages} institutionId={inst.profile ? inst.institution_id : null} admin={role === "platform_admin"} onClose={closeGo} onGo={go} />}
