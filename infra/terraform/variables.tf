@@ -110,6 +110,26 @@ variable "server_env" {
   default     = {}
 }
 
+# ------------------------------------------------------------------ the live sample API
+
+variable "sample_api_enabled" {
+  description = "true: a second Cloud Run service serves the sample bank and insurer as a live Metrics Spec API (public, made-up figures), so \"Your bank's API\" on Data connections can be shown end to end. Same image as the server; no database."
+  type        = bool
+  default     = false
+}
+
+variable "sample_api_scenario" {
+  description = "What the sample API plants (SAMPLE_API_SCENARIO): empty for the demo's own effect (the bank: remittances fall; the insurer: floods), none for clean data, or condition ids (app/mockinst/conditions.py), comma-separated."
+  type        = string
+  default     = ""
+}
+
+variable "sample_api_key_enabled" {
+  description = "true (with sample_api_enabled): the sample API needs a key, to show key authorization. Its value (SAMPLE_API_KEY) goes in with infra/scripts/secrets.sh SAMPLE_API_KEY, and is typed into the Key field when connecting."
+  type        = bool
+  default     = false
+}
+
 variable "log_level" {
   description = "Lowest level every service logs: INFO (default: one line per tick, run or turn, plus warnings and errors), or WARNING for less, DEBUG while chasing a problem."
   type        = string

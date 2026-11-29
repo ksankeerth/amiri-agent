@@ -1,7 +1,7 @@
 # One service account per service, with only what it needs.
 
 locals {
-  accounts = {
+  accounts = merge({
     server        = "amiri-server: web app, API, the tick"
     investigation = "amiri-investigation agent"
     monitor       = "amiri-monitor agent"
@@ -10,7 +10,10 @@ locals {
     scheduler     = "Cloud Scheduler: calls the tick"
     build         = "Cloud Build: builds and pushes the images"
     ops           = "a person running scripts against the API, by impersonation"
-  }
+    },
+    # the live sample API's account has no project roles: it reads at most its own key secret
+    { for k, v in { sample_api = "amiri-sample-api: the live sample bank and insurer API" } : k => v if var.sample_api_enabled }
+  )
 
   # the agents' telemetry sends traces, logs and metrics (without metricWriter, a 403 every few seconds)
   agent_roles = ["roles/aiplatform.user", "roles/cloudtrace.agent", "roles/logging.logWriter", "roles/monitoring.metricWriter"]
