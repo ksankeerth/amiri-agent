@@ -20,6 +20,8 @@
     uv run amiri radar-fake       # a fake Radar agent on :8005 (contract 2.0); then RADAR_URL=http://localhost:8005
     uv run amiri radar-contract   # write contracts/radar-agent-openapi.yaml
     uv run amiri radar-check --url http://localhost:8006   # conformance check of a Radar agent
+    uv run amiri sample-api --port 8240                    # the live sample API: /bank and /insurer /metrics/v1
+                                  #   (--profile FILE, --scenario none|ids, SAMPLE_API_KEY; --host 0.0.0.0 in a container)
 """
 
 import argparse
@@ -116,20 +118,39 @@ def main() -> None:
     p.add_argument("command", choices=["serve", "migrate", "tick", "seed-series", "seed-institution", "demo-export", "spec-sync", "spec-pdf", "ref-load",
                                        "coverage",
                                        "fake-agent", "agent-contract", "agent-check", "scenarios", "env-example", "openapi",
-                                       "radar-fake", "radar-contract", "radar-check"])
+                                       "radar-fake", "radar-contract", "radar-check", "sample-api"])
     p.add_argument("--url", default="http://localhost:8003", help="agent-check: the setup agent's base URL")
     p.add_argument("--server", default="http://localhost:8000", help="scenarios: the server's base URL")
     p.add_argument("--only", default="", help="scenarios: comma-separated ids (S01,S07)")
     p.add_argument("--out", default="", help="agent-check, scenarios: also write the results as JSON here")
-    p.add_argument("--port", type=int, default=8003, help="fake-agent: port")
+    p.add_argument("--port", type=int, default=None,
+                   help="fake-agent (8003), radar-fake (8005), sample-api (PORT, else SAMPLE_API_PORT: 8240): port")
+    p.add_argument("--host", default="127.0.0.1", help="sample-api: the address to listen on (0.0.0.0 in a container)")
     p.add_argument("--institution", choices=["bank", "insurer"], default="bank",
                    help="seed-series, seed-institution: which demo")
-    p.add_argument("--profile", default="", help="coverage: a profile file ({institution, sections}, as for import)")
+    p.add_argument("--profile", default="", help="coverage, sample-api: a profile file ({institution, sections}, as "
+                   "for import); sample-api: it shapes the sample of its kind (default SAMPLE_API_PROFILE)")
+    p.add_argument("--scenario", default=None, help="sample-api: planted scenarios, comma-separated, or none "
+                   "(default SAMPLE_API_SCENARIO: the demo's own)")
     a = p.parse_args()
     if a.command == "serve":
         import uvicorn
 
         uvicorn.run("app.main:app", host="0.0.0.0", port=settings.integer("SERVER_PORT"))
+    elif a.command == "sample-api":
+        import os
+
+        import uvicorn
+
+        from app.mockinst.standalone import create_sample_api
+
+        try:
+            sample = create_sample_api(profile=a.profile or None, scenario=a.scenario)
+        except ValueError as e:
+            sys.exit(str(e))
+        port = a.port or int(os.getenv("PORT") or settings.integer("SAMPLE_API_PORT"))
+        # --proxy-headers: behind Cloud Run the OpenAPI document's server address keeps the https scheme
+        uvicorn.run(sample, host=a.host, port=port, proxy_headers=True, forwarded_allow_ips="*")
     elif a.command == "migrate":
         asyncio.run(_migrate())
     elif a.command == "tick":
@@ -147,7 +168,7 @@ def main() -> None:
 
         from app.assistant.fake_agent import create_fake_agent
 
-        uvicorn.run(create_fake_agent(), host="0.0.0.0", port=a.port)
+        uvicorn.run(create_fake_agent(), host="0.0.0.0", port=a.port or 8003)
     elif a.command == "coverage":
         # What /internal/coverage answers for a profile, without a database (fixtures for the agent's tests).
         from app.institutions.rules import Item, State
@@ -168,7 +189,7 @@ def main() -> None:
 
         from app.radar.fake_agent import create_fake_agent as fake_radar
 
-        uvicorn.run(fake_radar(), host="0.0.0.0", port=a.port if a.port != 8003 else 8005)
+        uvicorn.run(fake_radar(), host="0.0.0.0", port=a.port or 8005)
     elif a.command == "radar-check":
         from app.radar import check as rcheck
 

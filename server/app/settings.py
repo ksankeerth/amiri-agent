@@ -250,6 +250,18 @@ SETTINGS: dict[str, Setting] = {
                 "encrypted with it and never shown again; changing it means entering the key again.", secret=True),
         Setting("VALIDATION_TASKS_PER_TICK", "20", "Validation tasks judged per tick at most (each reads the "
                 "institution's data several times); the rest wait for the next tick."),
+        # The live sample API (uv run amiri sample-api): the sample bank and insurer as their own small service
+        Setting("SAMPLE_API_PORT", "8240", "Port of `uv run amiri sample-api` when neither --port nor PORT (set by Cloud "
+                "Run) is given."),
+        Setting("SAMPLE_API_PROFILE", "", "A profile JSON file ({institution, sections}, as for import) that shapes the "
+                "sample of its kind (bank or insurer); empty: the bundled demo profile for each kind."),
+        Setting("SAMPLE_API_SCENARIO", "", "What the sample data shows: empty for the demo's own planted effect (the "
+                "bank: remittances_fall; the insurer: floods), none for clean data, or comma-separated scenario ids "
+                "(each kind takes its own)."),
+        Setting("SAMPLE_API_KEY", "", "When set, the sample API's /metrics/v1 answers only requests that send it in "
+                "SAMPLE_API_KEY_HEADER (to show key authorization); empty: open.", secret=True),
+        Setting("SAMPLE_API_KEY_HEADER", "Authorization", "The header the sample API's key goes in. For Authorization "
+                "both the bare key and \"Bearer <key>\" are accepted."),
         Setting("SUPPORTED_REGION", "japac", "The regions the prototype is tested for, a comma list of "
                 "app/reference/regions.json ids (japac, us, or japac,us): an institution's home country and base "
                 "currency must be in one of them. An unknown id is ignored (logged). Empty is the default, japac."),
