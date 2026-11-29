@@ -1,7 +1,7 @@
 // Findings, investigation runs and events (server: app/investigation/api.py).
 import { api } from "./client";
 
-export interface Theme { theme: string; direction: string; item?: string; currency?: string }
+export interface Theme { theme: string; direction: string; item?: string; currency?: string; implied?: boolean }
 export interface FindingRow {
   finding_id: string; world: "live" | "sandbox" | "studio"; source: string; kind: string; title: string; explanation: string;
   score: number; themes: Theme[]; places: string[]; status: "new" | "grouped" | "linked" | "set_aside";
@@ -21,7 +21,11 @@ export interface Run {
 export interface EventRow {
   event_id: string; run_id: string; world: "live" | "sandbox" | "studio"; title: string; themes: Theme[]; country: string;
   country_code: string | null; anchor: string; places: string[]; regions: string[]; finding_ids: string[];
+  /** what the anchor time is: when the news was published, the price move started, a rule takes effect… */
+  anchor_basis?: string | null;
   status: "open" | "closed"; open_until: string; closed_at: string | null; hypotheses: number; tasks: number;
+  /** when the investigation opened the event (the server sends it with every event) */
+  created_at?: string;
   developments: number; size: { value: number; unit: string } | null; tone: "good" | "bad" | "mixed" | "neutral";
 }
 export interface Development { finding_id: string; title: string; joined_at: string; reason: string; created_at: string }
@@ -40,10 +44,6 @@ export interface Check {
   supersedes: { as_of: string; verdict: Verdict; text: string } | null;
   versions: { spec: string | null; catalog: string | null; validator: string | null; data: string | null }; spec_link: string;
 }
-export const VERDICT_BADGE: Record<Verdict, string> = {
-  confirms: "b-confirmed", contradicts: "b-warn", no_effect: "b-noeffect", insufficient_data: "b-insufficient",
-  masked: "b-masked", not_yet: "b-notyet", error: "b-error",
-};
 export interface EventDetail extends Omit<EventRow, "hypotheses" | "tasks" | "developments"> {
   findings: (FindingRow & { evidence?: { headlines?: { title?: string; url?: string | null; outlet?: string | null; published_at?: string }[] } | null })[];
   hypotheses: Hypothesis[]; country_name: string | null; developments: Development[];
@@ -58,11 +58,13 @@ const B = "/api/v1";
 export const investigationApi = {
   status: () => api<InvestigationStatus>(`${B}/investigation:status`),
   findings: (q = "") => api<{ items: FindingRow[] }>(`${B}/findings${q}`).then(r => r.items),
+  finding: (id: string) => api<FindingRow>(`${B}/findings/${encodeURIComponent(id)}`, { fresh: true }),  // asked every 3 s while it lands: never from the cache
   investigateNow: (finding_ids?: string[]) =>
     api<Started>(`${B}/investigations`, { method: "POST", json: finding_ids ? { finding_ids } : {} }),
   clearSandbox: () => api<{ findings: number; investigations: number }>(`${B}/sandbox`, { method: "DELETE" }),
-  runs: () => api<{ items: Run[] }>(`${B}/investigations?limit=20`).then(r => r.items),
+  runs: (limit = 20) => api<{ items: Run[] }>(`${B}/investigations?limit=${limit}`).then(r => r.items),
   collect: (run_id: string) => api<Run>(`${B}/investigations/${encodeURIComponent(run_id)}:collect`, { method: "POST" }),
-  events: () => api<{ items: EventRow[] }>(`${B}/events`).then(r => r.items),
+  run: (run_id: string) => api<Run>(`${B}/investigations/${encodeURIComponent(run_id)}`, { fresh: true }),  // polled every 3 s
+  events: (limit?: number) => api<{ items: EventRow[] }>(`${B}/events${limit ? `?limit=${limit}` : ""}`).then(r => r.items),
   event: (id: string) => api<EventDetail>(`${B}/events/${encodeURIComponent(id)}`),
 };

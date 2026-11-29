@@ -53,17 +53,22 @@ export function themeLabel(t: ThemeTag): string {
   }
 }
 
-/** An event's title a person can read at a glance. The investigation names some events with a generic phrase ("Oil rose",
+/** An event's title a person can read at a glance, in one style: the size goes at the end with no brackets ("Share prices
+ *  down 4.71%", "The economic outlook worsened 4.42%"). The investigation names some events with a generic phrase ("Oil rose",
  *  "remittance (up) (5.6%)"): those become the first theme in words plus the size ("Oil prices up 9%", "Remittances up 5.6%").
- *  A real headline-like title stays as it is. */
+ *  A real headline-like title keeps its words. */
 export function eventTitle(e: { title: string; themes?: ThemeTag[] | null; size?: { value: number; unit: string } | null }): string {
-  const m = e.title.trim().match(/^(.*?)\s*\((\d+(?:\.\d+)?)\s*(%|bp)\)$/);  // the size the server put at the end
+  const m = e.title.trim().match(/^(.*?)\s*\((\d+(?:\.\d+)?)\s*(%|bp)\)$/);  // the size the server put at the end, in brackets
   const base = m ? m[1] : e.title.trim();
+  const size = m ? `${m[2]}${m[3] === "%" ? "%" : " bp"}` : null;
   const raw = /^[a-z_]+ \([\w ]+\)$/.test(base) || base.split(/\s+/).length <= 2;
   const t = e.themes?.[0];
-  if (!raw || !t) return e.title;
-  const size = m ? `${m[2]}${m[3] === "%" ? "%" : " bp"}` : moveSize(e.size);
-  return size ? `${themeLabel(t)} ${size}` : themeLabel(t);
+  if (raw && t) {
+    const s = size ?? moveSize(e.size);
+    return s ? `${themeLabel(t)} ${s}` : themeLabel(t);
+  }
+  if (size) return `${base} ${size}`;
+  return e.title;
 }
 
 // ---------------------------------------------------------------- products
@@ -134,10 +139,6 @@ export function checkMove(what: string): { move: string; against: string } | nul
 
 // ---------------------------------------------------------------- checks against the institution's data
 export type VerdictKey = "confirms" | "contradicts" | "no_effect" | "insufficient_data" | "masked" | "not_yet" | "error";
-export const VERDICT_LABEL: Record<VerdictKey, string> = {
-  confirms: "Confirmed", contradicts: "Moved the other way", no_effect: "No effect seen", insufficient_data: "Not enough data",
-  masked: "Hidden by a relief measure", not_yet: "Too early to check", error: "Couldn't check",
-};
 /** The colour of a check result: a confirmed impact is red when it's bad for you, green when it's good. */
 export function verdictTone(v: VerdictKey, alert?: string | null, adverse?: boolean | null): Tone {
   if (v === "confirms") return alert === "opportunity" || adverse === false ? "green" : "red";
@@ -156,8 +157,22 @@ export function verdictWhy(why: string | null | undefined): string {
 
 // ---------------------------------------------------------------- alerts
 export type LevelKey = "warning" | "developing" | "adverse";
+/** What an event's anchor time is, in words: it's when the world moved, not when AMIRI Agent noticed. */
+export function anchorLabel(basis?: string | null): string {
+  return ({ published_at: "News broke", news_time: "News broke", move_start: "Prices moved", effective_from: "Takes effect",
+    period_start: "Period began" } as Record<string, string>)[basis ?? ""] ?? "Happened";
+}
+const ALERT_CHANGE: Record<string, string> = {
+  raised: "Raised", escalated: "Level raised", acknowledged: "Acknowledged", resolved: "Resolved", reopened: "Reopened",
+  confirmed: "Confirmed by your data", withdrawn: "Withdrawn", checked: "Checked against your data",
+};
+/** An alert's history entry in words. The server writes "escalated" both when the level rose and when the event only
+ *  grew ("1 more finding; …") with the level unchanged: the second is an update, not a raise. */
+export function alertChangeText(h: { change: string; text?: string | null }): string {
+  if (h.change === "escalated" && /^\d+ more (finding|effect)/.test(h.text ?? "")) return `Updated: ${(h.text ?? "").split(";")[0]}`;
+  return ALERT_CHANGE[h.change] ?? words(h.change);
+}
 export const LEVEL_LABEL: Record<LevelKey, string> = { warning: "Early warning", developing: "Showing early signs", adverse: "Confirmed by your data" };
-export const LEVEL_TONE: Record<LevelKey, Tone> = { warning: "amber", developing: "amber", adverse: "red" };
 const LEVEL_RANK: Record<string, number> = { adverse: 0, developing: 1, warning: 2 };
 const STATUS_RANK: Record<string, number> = { new: 0, acknowledged: 1, resolved: 2 };
 /** The order of an alert queue: still open before resolved, then the most serious level, then the latest. */
@@ -165,9 +180,6 @@ export function alertOrder(a: { level: string; status: string; at: string }, b: 
   return (STATUS_RANK[a.status] === 2 ? 1 : 0) - (STATUS_RANK[b.status] === 2 ? 1 : 0)
     || (LEVEL_RANK[a.level] ?? 3) - (LEVEL_RANK[b.level] ?? 3) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
 }
-export const ALERT_STATUS: Record<string, [string, Tone]> = {
-  new: ["Waiting for review", "red"], acknowledged: ["Acknowledged", "blue"], resolved: ["Resolved", "green"],
-};
 /** What each alert action means, in a few words. */
 export const ACTION_MEANS = {
   ack: "Acknowledge: tell your team you're on it.",
@@ -175,29 +187,29 @@ export const ACTION_MEANS = {
   reopen: "Reopen: put it back on the review list.",
 };
 
-// ---------------------------------------------------------------- monitors, series, findings
-export const MONITOR_CHECK: Record<"fired" | "quiet" | "error", (n: number) => [string, Tone]> = {
-  fired: n => [`Found ${n}`, "blue"], quiet: () => ["Nothing new", "grey"], error: () => ["Couldn't check (tries again soon)", "amber"],
-};
-export const MONITOR_STATUS: Record<string, [string, Tone]> = {
-  draft: ["Draft", "grey"], submitted: ["Waiting for approval", "blue"], live: ["Live", "green"], paused: ["Paused", "amber"], retired: ["Retired", "grey"],
-};
-export const SERIES_STATE: Record<string, [string, Tone]> = {
-  pending: ["Waiting for prices", "grey"], warming_up: ["Learning what's usual", "blue"], normal: ["Normal", "green"],
-  moved: ["Unusual move", "red"], stale: ["Prices not updated", "amber"], paused: ["Paused", "grey"],
-};
-/** How often a monitor checks: "Every hour", "Every 15 minutes", "Once a day". */
-export function everyText(min: number): string {
-  if (min === 1440) return "Once a day";
-  if (min === 60) return "Every hour";
-  if (min % 60 === 0) return `Every ${min / 60} hours`;
-  return `Every ${min} minutes`;
-}
 /** "flags a move 3× bigger than usual". */
 export const ruleText = (k: number) => `flags a move ${k}× bigger than usual`;
 export const FINDING_STATUS: Record<string, [string, Tone]> = {
   new: ["Waiting", "grey"], grouped: ["Being investigated", "blue"], linked: ["In an event", "green"], set_aside: ["No impact found", "grey"],
 };
+/** Set aside because the investigation agent refused or lost the run: nobody judged it, so it isn't "no impact". */
+export const investigationFailed = (status?: string | null, reason?: string | null) => status === "set_aside" && reason === "investigation_failed";
+/** What became of a finding, in words: "set aside" covers both a judgement (no impact) and a failure (not investigated). */
+export function findingOutcome(status: string, reason?: string | null): [string, Tone] {
+  if (investigationFailed(status, reason)) return ["Couldn't be investigated", "amber"];
+  return FINDING_STATUS[status] ?? [words(status), "grey"];
+}
+/** The one status for a finding whose investigation didn't run. */
+export const NOT_INVESTIGATED = "Couldn't be investigated";
+/** Why it didn't run, in one short plain phrase. The finding's own note carries the server's words ("the agent refused or couldn't take the run:
+ *  HTTP 422: {...}"); raw codes never reach the screen. Without a note: the agent didn't answer. */
+export function notInvestigatedWhy(note?: string | null): string {
+  const n = note ?? "";
+  if (/refus|couldn.t take|HTTP\s*4\d\d|invalid|422/i.test(n) && !/time.?d? ?out|didn.t answer|unreach|HTTP\s*5\d\d/i.test(n)) return "the investigation agent couldn't take the run";
+  return "the investigation agent didn't answer";
+}
+/** "Couldn't be investigated · the investigation agent didn't answer": the status with its reason, for a place with room for both. */
+export const notInvestigatedText = (note?: string | null): string => `${NOT_INVESTIGATED} · ${notInvestigatedWhy(note)}`;
 // why the investigation set a finding aside, in a few words
 export const SET_ASIDE_REASON: Record<string, string> = {
   not_home_country: "not about a place where you operate",
@@ -205,7 +217,7 @@ export const SET_ASIDE_REASON: Record<string, string> = {
   below_min_size: "the move is too small to matter",
   after_as_of: "came after the cut-off",
   merged_into_event: "joined another event",
-  investigation_failed: "the investigation didn't finish",
+  investigation_failed: "the investigation agent didn't answer",
 };
 /** How strong a source's signal was, in words. The score is a whole number from 0 to 100 (the findings table checks
  *  it), so 1 is a weak 1 %, not "1.0 = 100 %". */
@@ -214,8 +226,6 @@ export function signalStrength(score: number | null | undefined): [string, Tone]
   return score >= 70 ? ["Strong signal", "blue"] : score >= 40 ? ["Moderate signal", "grey"] : ["Weak signal", "grey"];
 }
 export const setAsideReason = (reason?: string | null) => (reason ? SET_ASIDE_REASON[reason] ?? words(reason) : "");
-/** Why an angle was considered and dropped for an event, in a few words. */
-export const SCREENING: Record<string, string> = { rejected: "No clear link", cut_by_cap: "Less likely than the others" };
 export const SOURCE: Record<string, { label: string; icon: string }> = {
   monitor: { label: "News monitor", icon: "news" }, timeseries: { label: "Market price", icon: "series" },
   radar: { label: "Radar", icon: "radar" }, studio: { label: "Scenario Studio", icon: "studio" },

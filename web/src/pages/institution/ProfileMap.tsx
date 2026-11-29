@@ -1,6 +1,7 @@
 // The profile on a map: footprint, customer groups, flows, sea routes, regulators,
 // rivals, places to watch and risk zones. Drawn from the profile and reference data
 // (coordinates from the gazetteer, or a country's centre from its shape).
+import { Checkbox, Segmented } from "../../components/v2/Choice";
 import { geoCentroid, geoCircle, geoNaturalEarth1, geoPath } from "d3-geo";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -10,6 +11,7 @@ import { ref, type Hazard, type Route } from "../../api/reference";
 import { usdText, useLoad } from "./fields";
 import { mirrorAround } from "../../components/chartMath";
 import { FLOW_WORDS, moneyGoesOut } from "../../components/setupFlow";
+import { around, placeLabels, type Box, type LabelIn } from "./mapLabels";
 
 type World = FeatureCollection<Geometry, { name: string }>;
 const MIN_SPAN = 30;  // degrees: the smallest area the map zooms to (about Borneo with its neighbours)
@@ -40,9 +42,19 @@ function ToneShape({ tone, s = 1, stroke = "var(--surface)", sw = 2 }: { tone: M
 const Key = ({ tone }: { tone: MapEvent["tone"] }) => <svg width={14} height={14} viewBox="-8 -9 16 16" aria-hidden="true" style={{ verticalAlign: -2 }}><ToneShape tone={tone} s={0.85} sw={0} /></svg>;
 const FLOW_COLOR: Record<string, string> = { remittances_in: "var(--accent)", remittances_out: "var(--accent)", tourism: "var(--info)", services: "var(--info)", exports: "var(--high)", imports: "var(--medium-stroke)" };
 
-export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {}, layers, compact = false, onEvent, title }: {
+export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {}, layers, compact = false, onEvent, title, legend = true, labelTones, focusTones, markScale }: {
   profile: Profile; height?: number; events?: MapEvent[]; extraPlaces?: Record<string, PlaceInfo>; layers?: Layer[];
   compact?: boolean; onEvent?: (eventId: string) => void; title?: ReactNode;
+  /** false: the page draws its own key (the Overview does). The default keeps the map's own legend under it. */
+  legend?: boolean;
+  /** Name the events of these tones on the map, beside their first place (the Overview names the bad ones). Default: none. */
+  labelTones?: MapEvent["tone"][];
+  /** Fit the first view to the events of these tones only (the rest are still drawn, and zooming out shows them).
+   *  Default: every event, as before. */
+  focusTones?: MapEvent["tone"][];
+  /** The event marks' size at the whole-picture view (1 = full size; the Overview's big map uses larger marks).
+   *  Default: 0.55 compact, 0.7 otherwise, as before. */
+  markScale?: number;
 }) {
   const world = useLoad(loadWorld);
   const routes = useLoad(() => ref.routes()) ?? [];
@@ -86,7 +98,7 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
     const pts: [number, number][] = [];
     const add = (c: string | null | undefined) => { const p = c ? at(c) : null; if (p) pts.push(p); };
     S.footprint.forEach(f => add(f.code));
-    events.forEach(e => e.places.forEach(add));
+    events.filter(e => !focusTones || focusTones.includes(e.tone)).forEach(e => e.places.forEach(add));
     riskHazards.forEach(h => h.centre && pts.push([h.centre[1], h.centre[0]]));  // the risk zones are in view too
     if (view === "world") {
       S.flows.forEach(f => add(f.counterpart)); S["watch-places"].forEach(x => add(x.code));
@@ -114,7 +126,7 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
     }
     return proj;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [world, w, height, view, profile.institution.profile_version, routes.length, events.length, compact]);
+  }, [world, w, height, view, profile.institution.profile_version, routes.length, events.length, compact, focusTones?.join()]);
   // The person's pan and zoom on top of the fit: k scales about the view's centre, x/y move it (screen pixels).
   // Applied to the projection, not as an SVG transform, so pins, labels and line widths keep their size.
   const [zoom, setZoom] = useState({ k: 1, x: 0, y: 0 });
@@ -153,11 +165,15 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
   const path = geoPath(zoomed);
   const xy = (c: [number, number] | null) => (c ? zoomed(c) : null);
   const show = (e: React.MouseEvent, text: string) => { const r = box!.getBoundingClientRect(); setTip({ x: e.clientX - r.left, y: e.clientY - r.top, text }); };
-  const pin = (key: string, code: string, color: string, label: string, r = 5, ring = false) => {
+  // pins differ by shape as well as colour: ring = a place, filled dot = a customer group, cross = a rival
+  const pin = (key: string, code: string, color: string, label: string, r = 5, ring = false, cross = false) => {
     const p = xy(at(code));
     if (!p) return null;
     return <g key={key} transform={`translate(${p[0]},${p[1]})`} onMouseMove={e => show(e, label)} onMouseLeave={() => setTip(null)} style={{ cursor: "default" }}>
-      <circle r={r} fill={ring ? "none" : color} stroke={ring ? color : "var(--surface)"} strokeWidth={ring ? 2 : 1.5} /></g>;
+      {cross ? <>
+        <path d={`M${-r},${-r}L${r},${r}M${r},${-r}L${-r},${r}`} stroke="var(--surface)" strokeWidth={5} strokeLinecap="round" />
+        <path d={`M${-r},${-r}L${r},${r}M${r},${-r}L${-r},${r}`} stroke={color} strokeWidth={2.5} strokeLinecap="round" /></>
+        : <circle r={r} fill={ring ? "none" : color} stroke={ring ? color : "var(--surface)"} strokeWidth={ring ? 2 : 1.5} />}</g>;
   };
   const maxFlow = Math.max(1, ...S.flows.map(f => f.value?.amount ?? 0));
   // Which money flows an open event reaches: its place is the flow's far end (same country), or it sits in a risk zone
@@ -187,7 +203,36 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
   const homeXY = xy(at(home));
   // event symbols: small at the whole-picture view so they don't hide a country (Sri Lanka vanished under a square),
   // growing as you zoom in, up to the full size
-  const ms = Math.min(1, Math.max(compact ? 0.55 : 0.7, (compact ? 0.55 : 0.7) * Math.sqrt(zoom.k)));
+  const m0 = markScale ?? (compact ? 0.55 : 0.7);
+  const ms = Math.min(1, Math.max(m0, m0 * Math.sqrt(zoom.k)));
+  // The regulators' labels: beside their point, clear of each other, of the pins, of the event names and of the zoom buttons.
+  const regLabels = useMemo(() => {
+    if (!on.has("regulators")) return [];
+    const avoid: Box[] = [];
+    const mark = (code: string | null | undefined) => { const p = xy(at(code)); if (p) avoid.push(around(p, 11)); };
+    if (on.has("footprint")) S.footprint.filter(f => f.code.includes("-")).forEach(f => mark(f.code));
+    if (on.has("watch")) S["watch-places"].filter(x => x.code).forEach(x => mark(x.code));
+    if (on.has("segments")) S.segments.forEach(s => s.places.forEach(mark));
+    if (on.has("rivals")) S.rivals.forEach(r => r.places.forEach(mark));
+    events.forEach(e => e.places.forEach(c => { const p = xy(at(c)); if (p) avoid.push(around(p, 15)); }));
+    if (labelTones) for (const e of events.filter(x => labelTones.includes(x.tone))) {
+      const p = e.places.map(c => xy(at(c))).find(Boolean);
+      if (!p) continue;
+      const tw = e.title.length * 8.6, left = p[0] > w - 200;
+      avoid.push({ x: left ? p[0] - 14 - tw : p[0] + 14, y: p[1] - 28, w: tw, h: 24 });
+    }
+    // the zoom buttons: top right on the full map, bottom right on the compact one
+    avoid.push(compact ? { x: w - 190, y: height - 62, w: 190, h: 62 } : { x: w - 190, y: 0, w: 190, h: 62 });
+    const items: LabelIn[] = [];
+    S.regulators.forEach((r, i) => {
+      const p = xy(at(r.country));
+      if (!p) return;
+      const short = (r.short ?? "").trim();
+      items.push({ id: String(r.id), text: short && short.length <= 14 ? short : null, full: `${r.name} · ${r.relation}`, at: p, rank: (r.relation === "home" ? 0 : 100) + i });
+    });
+    return placeLabels(items, { width: w, height, avoid, perPoint: w < 520 ? 2 : 3 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, S.regulators, S.footprint, S.segments, S.rivals, S["watch-places"], events, labelTones, zoomed, w, height, compact, P, world]);
   const toggle = (l: Layer) => setOn(s => { const n = new Set(s); if (n.has(l)) n.delete(l); else n.add(l); return n; });
 
   return (
@@ -195,12 +240,11 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
       {!compact && <div className="pmap-bar">
         {title && <h2 className="pmap-title">{title}</h2>}
         <span className="spacer" />
-        <span className="seg"><button type="button" aria-pressed={view === "home"} onClick={() => setView("home")}>Your footprint</button>
-          <button type="button" aria-pressed={view === "world"} onClick={() => setView("world")}>Everything</button></span>
+        <Segmented label="Map view" value={view} onChange={setView} options={[{ value: "home", label: "Your footprint" }, { value: "world", label: "Everything" }]} />
         <details className="menu pmap-layers">
           <summary className="btn btn--sm">Layers · {on.size} of {LAYERS.length}<span aria-hidden="true" className="caret">▾</span></summary>
           <div className="menu-pop" role="group" aria-label="Map layers">
-            {LAYERS.map(([k, label]) => <label key={k} className="check"><input type="checkbox" checked={on.has(k)} onChange={() => toggle(k)} />{label}</label>)}
+            {LAYERS.map(([k, label]) => <Checkbox key={k} checked={on.has(k)} onChange={() => toggle(k)} label={label} />)}
           </div>
         </details>
       </div>}
@@ -216,11 +260,11 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
           setZoom(z => ({ ...z, x: z.x + dx, y: z.y + dy }));
         }}
         onPointerUp={() => { drag.current = null; }} onPointerLeave={() => { drag.current = null; }}>
-        {world && <g>{world.features.map(f => {
+        {world && <g>{world.features.map((f, k) => {
           const iso = Object.values(P).find(p => p.numeric && String(Number(p.numeric)) === String(Number(f.id)))?.code;
           const isHome = on.has("footprint") && iso === home;
           const inFp = on.has("footprint") && iso && fpCountries.has(iso);
-          return <path key={String(f.id)} d={path(f) ?? ""} fill={isHome || (inFp && fpWhole.has(iso!)) ? "var(--map-home-fill)" : inFp ? "var(--accent-soft)" : "var(--map-land)"}
+          return <path key={`${f.id}-${k}`} d={path(f) ?? ""} fill={isHome || (inFp && fpWhole.has(iso!)) ? "var(--map-home-fill)" : inFp ? "var(--accent-soft)" : "var(--map-land)"}
             stroke={inFp ? "var(--map-home)" : "var(--map-border)"} strokeWidth={inFp ? 1 : 0.75} />;
         })}</g>}
         {on.has("risks") && riskHazards.map(h => {
@@ -266,15 +310,12 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
         {on.has("footprint") && S.footprint.filter(f => f.code.includes("-")).map(f => pin(`fp${f.id}`, f.code, "var(--map-home)", `Footprint: ${P[f.code]?.name} (${f.role})`, 6, true))}
         {on.has("watch") && S["watch-places"].filter(x => x.code).map(x => pin(`w${x.id}`, x.code, "var(--info)", `Watch: ${x.name}${x.reason ? ` · ${x.reason}` : ""}`, 4.5, true))}
         {on.has("segments") && S.segments.flatMap(s => s.places.map((c: string) => pin(`s${s.id}${c}`, c, "var(--accent)", `${s.label} · ${P[c]?.name ?? c}`, 5)))}
-        {on.has("rivals") && S.rivals.flatMap(r => r.places.map((c: string) => pin(`r${r.id}${c}`, c, "var(--high)", `Rival: ${r.name} (${r.overlap} overlap) · ${P[c]?.name ?? c}`, 4)))}
-        {on.has("regulators") && S.regulators.filter(r => r.country).map(r => {
-          const p = xy(at(r.country));
-          const n = S.regulators.filter(x => x.country === r.country).findIndex(x => x.id === r.id);  // stack labels per country
-          const t = (r.short ?? r.name).slice(0, 7), hw = 6 + t.length * 3.7;  // a 12 px label (the floor for a projector), kept inside the map
-          return p && <g key={`g${r.id}`} transform={`translate(${Math.min(p[0] + 30, w - hw - 4)},${p[1] - 12 - n * 22})`} onMouseMove={e => show(e, `${r.name} · ${r.relation}`)} onMouseLeave={() => setTip(null)}>
-            <rect x={-hw} y={-10} width={hw * 2} height={19} rx={4} fill="var(--surface)" stroke="var(--line-strong)" />
-            <text textAnchor="middle" y={4} fontSize={12} fontWeight={700} fill="var(--ink-2)">{t}</text></g>;
-        })}
+        {on.has("rivals") && S.rivals.flatMap(r => r.places.map((c: string) => pin(`r${r.id}${c}`, c, "var(--high)", `Rival: ${r.name} (${r.overlap} overlap) · ${P[c]?.name ?? c}`, 4.5, false, true)))}
+        {regLabels.map(l => (
+          <g key={`g${l.id}`} onMouseMove={e => show(e, l.more ? `Also here: ${l.full}` : l.full)} onMouseLeave={() => setTip(null)}>
+            <circle cx={l.at[0]} cy={l.at[1]} r={3.5} fill="var(--surface)" stroke="var(--ink-3)" strokeWidth={1.5} />
+            <rect x={l.box.x} y={l.box.y} width={l.box.w} height={l.box.h} rx={6} fill="var(--surface)" stroke="var(--line-strong)" />
+            <text x={l.box.x + l.box.w / 2} y={l.box.y + 16.5} textAnchor="middle" fontSize={14} fontWeight={700} fill="var(--ink-2)">{l.text}</text></g>))}
         {events.flatMap(e => e.places.map(c => {
           const p = xy(at(c));
           if (!p) return null;
@@ -285,6 +326,13 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
             <circle r={13 * ms} fill={color} opacity={0.16} />
             <ToneShape tone={e.tone} s={ms} sw={1.5} /></g>;
         }))}
+        {labelTones && events.filter(e => labelTones.includes(e.tone)).map(e => {
+          const p = e.places.map(c => xy(at(c))).find(Boolean);
+          if (!p) return null;
+          const left = p[0] > w - 200;  // near the right edge the name goes to the left of its marker
+          return <text key={`l${e.event_id}`} x={p[0] + (left ? -14 : 14)} y={p[1] - 10} textAnchor={left ? "end" : "start"} fontSize={16} fontWeight={700}
+            fill="var(--ink)" stroke="var(--map-halo)" strokeWidth={4} strokeLinejoin="round" paintOrder="stroke" style={{ pointerEvents: "none" }}>{e.title}</text>;
+        })}
       </svg>
       <div className="mapzoom">
         <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomTo(zoom.k * ZOOM_STEP)} disabled={zoom.k >= ZOOM_MAX}>+</button>
@@ -294,7 +342,7 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
       </div>
       </div>
       {tip && <div className="maptip" style={{ left: Math.min(tip.x + 12, w - 250), top: tip.y + 12 }}>{tip.text}</div>}
-      {compact ? <div className="row wrap small muted" style={{ gap: 14, marginTop: 8 }}>
+      {!legend ? null : compact ? <div className="row wrap small muted" style={{ gap: 14, marginTop: 8 }}>
         <span><Key tone="bad" /> bad for you</span>
         <span><Key tone="good" /> good for you</span>
         <span><Key tone="mixed" /> mixed</span>
@@ -305,7 +353,8 @@ export function ProfileMap({ profile, height = 440, events = [], extraPlaces = {
         {reached.size > 0 && <span><svg width={16} height={10} aria-hidden="true"><path d="M1 8Q8 0 15 8" fill="none" stroke="var(--critical)" strokeWidth={3} /></svg> flows an open event reaches</span>}
       </div> : <div className="row wrap small muted" style={{ gap: 14, marginTop: 6 }}>
         <span><span className="statusdot" style={{ background: "var(--accent)" }} /> customer groups · remittances</span>
-        <span><span className="statusdot" style={{ background: "var(--high)" }} /> exports · rivals</span>
+        <span><span className="statusdot" style={{ background: "var(--high)" }} /> exports</span>
+        <span><svg width={14} height={14} viewBox="-7 -7 14 14" aria-hidden="true" style={{ verticalAlign: -2 }}><path d="M-5,-5L5,5M5,-5L-5,5" stroke="var(--high)" strokeWidth={2.5} strokeLinecap="round" /></svg> rivals</span>
         <span><span className="statusdot" style={{ background: "var(--medium-stroke)" }} /> imports</span>
         <span><span className="statusdot" style={{ background: "var(--critical)" }} /> risk zones</span>
         <span>Line width: flow size · global standards are listed, not pinned</span>

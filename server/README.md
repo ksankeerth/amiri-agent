@@ -61,7 +61,7 @@ The prototype has no login. `AUTH_MODE=off` (the default) lets everyone in: for 
 `AUTH_MODE=prototype` is for a public URL: a visitor ticks Google reCAPTCHA's "I'm not a robot" box, and the
 app opens; a signed cookie keeps them in for `SESSION_HOURS`. Set `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET`
 and `SESSION_SECRET`; the agents and Cloud Scheduler call with Google ID tokens (`INTERNAL_AUTH=id_token`,
-`INTERNAL_CALLERS`). On a public URL also set `PROTOTYPE_RESET=false`. Search engines and AI crawlers are
+`INTERNAL_CALLERS`). On a public URL also set `PROTOTYPE_RESET=false`. For a live demo set `DEMO_LOCK=true`: every edit, delete and the reset answers 403 `demo_locked` (`app/demo_lock.py`; alerts and Scenario Studio runs still work). Search engines and AI crawlers are
 asked to stay away (`robots.txt`, `noindex`) and known ones are refused (`BLOCK_AI_CRAWLERS`). Each check costs
 one reCAPTCHA verification (10,000 a month are free for an organisation); `LOGIN_CHECKS_PER_DAY` caps them.
 
@@ -79,6 +79,18 @@ In Google Cloud the database can be stopped to save money (`infra/scripts/awake.
 anyway (`app/sleep.py`): the bot check and the web app work, every API call answers 503 `asleep`, and the web app
 shows a paused page. While asleep, a request at most every `DB_WAKE_PROBE_SECONDS` tries the database; once it
 answers, the server migrates and wakes without a restart.
+
+## The institution's data
+
+Verification reads the institution's own figures from one imported JSON file, never from an address or a key:
+`POST /api/v1/data-connection:import` with the file as the JSON body (`?file_name=` for the page), at most
+`DATA_IMPORT_MAX_MB` (25 MB), refused under `DEMO_LOCK`. The format, `amiri-institution-data/1`, is a snapshot of what
+a Metrics Spec reference API would answer: [`app/connect/IMPORT_FORMAT.md`](app/connect/IMPORT_FORMAT.md). It is
+checked strictly on upload (each problem says where and what), stored in `ops.imported_data` and
+`ops.imported_series`, and served in-process at `/imported/metrics/v1` to the connector and the validator only. A new
+file replaces the old one and needs **Check** and **Approve** again. `GET /api/v1/data-connection:example` hands out
+a valid file: the sample bank (or insurer) from `app/mockinst/`, shaped by the profile, with the demo's effect
+planted (`?scenario=none` for none).
 
 ## Prototype limits (shown in the UI through `GET /api/v1/series:status`)
 

@@ -4,17 +4,16 @@ export let TIME_ZONE = "UTC";
 export let ZONE_LABEL = "UTC";
 
 const dt = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, ...opts });
-let fDayTime: Intl.DateTimeFormat, fTime: Intl.DateTimeFormat, fDay: Intl.DateTimeFormat, fFull: Intl.DateTimeFormat, dayKey: Intl.DateTimeFormat;
+let fDayTime: Intl.DateTimeFormat, fTime: Intl.DateTimeFormat, fDay: Intl.DateTimeFormat, dayKey: Intl.DateTimeFormat;
 
-/** "Asia/Ho_Chi_Minh" → "Ho Chi Minh". */
+/** The institution's zone as every page says it (see zoneName): "America/Chicago" → "Central", "Asia/Ho_Chi_Minh" → "Ho Chi Minh". */
 export function setZone(zone: string) {
   try { new Intl.DateTimeFormat("en-GB", { timeZone: zone }); } catch { zone = "UTC"; }
   TIME_ZONE = zone;
-  ZONE_LABEL = zone === "UTC" ? "UTC" : zone.split("/").pop()!.replace(/_/g, " ");
+  ZONE_LABEL = zoneName(zone);  // the same word as the top bar: "Central", never "Chicago" on one page and "Central" on another
   fDayTime = dt({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   fTime = dt({ hour: "2-digit", minute: "2-digit", hour12: false });
   fDay = dt({ day: "numeric", month: "short" });
-  fFull = dt({ weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
   dayKey = dt({ year: "numeric", month: "2-digit", day: "2-digit" });
 }
 setZone("UTC");
@@ -26,12 +25,11 @@ export const isToday = (iso: string, now = new Date()) => dayKey.format(new Date
 /** "14:05" today, otherwise "11 Oct 14:05". */
 export const when = (iso: string | null | undefined, now = new Date()) =>
   !iso ? "—" : isToday(iso, now) ? fTime.format(new Date(iso)) : noComma(fDayTime.format(new Date(iso)));
-/** When something is due: its time, or a plain "overdue" when the time has passed (the scheduler isn't running). */
+/** When something is due: its time, or "soon" when the time has passed (the schedule is behind; it isn't broken). */
 export const due = (iso: string | null | undefined, now = new Date()) =>
-  !iso ? "—" : new Date(iso) <= now ? "overdue: waiting for the scheduler" : when(iso, now);
+  !iso ? "—" : new Date(iso) <= now ? "soon" : when(iso, now);
 export const dayTime = (iso: string) => noComma(fDayTime.format(new Date(iso)));
 export const day = (iso: string) => fDay.format(new Date(iso));
-export const fullNow = (d: Date) => noComma(fFull.format(d));
 
 export function ago(iso: string | null | undefined, now = new Date()): string {
   if (!iso) return "never";
@@ -120,4 +118,16 @@ export function clockText(iso: string, timeZone: string): string {
     .formatToParts(new Date(iso));
   const p = (t: Intl.DateTimeFormatPartTypes) => parts.find(x => x.type === t)?.value ?? "";
   return `${p("weekday")} ${p("day")} ${p("month")} · ${p("hour")}:${p("minute")}`;
+}
+
+/** The zone as the top bar says it: "Central", "Eastern" for the North American zones, else the city ("Colombo",
+ *  "Jakarta"): the long names of other zones mislead ("India Standard Time" for Colombo). */
+export function zoneName(timeZone: string, at = new Date()): string {
+  if (timeZone === "UTC") return "UTC";
+  try {
+    const n = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "long" }).formatToParts(at).find(p => p.type === "timeZoneName")?.value;
+    const short = n?.replace(/ (Standard|Daylight) Time$/, "");
+    if (short && /^(Eastern|Central|Mountain|Pacific|Alaska|Hawaii-Aleutian|Atlantic)$/.test(short)) return short;
+  } catch { /* an unknown zone */ }
+  return timeZone.split("/").pop()!.replace(/_/g, " ");
 }

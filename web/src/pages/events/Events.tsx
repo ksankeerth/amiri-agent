@@ -1,213 +1,206 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { ApiError } from "../../api/client";
+// Events (board 03; states: boards 15 and 16): what happened in the world, traced to the products it could hit, most
+// serious first. One table: the direction for you, the products it could move, how many effects, how many alerts wait.
+// Tabs Open / Closed / All, a sort, simulated events on request, "show more" past 25. Reloads every 30 s (every 8 s while an
+// investigation runs); Refresh reloads now. For the Platform Admin the investigation runs are folded under the list.
+import { Checkbox } from "../../components/v2/Choice";
+import { Select } from "../../components/v2/Field";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { alertsApi } from "../../api/alerts";
-import { investigationApi, type EventDetail, type EventRow, type InvestigationStatus, type Run, type Theme } from "../../api/investigation";
-import { HowItWorks, PageHeader, Places, StatTiles, TonePill } from "../../components/blocks";
-import { CheckBrief } from "../../components/checks";
-import { FlowFilter } from "../../components/FlowFilter";
+import { peek } from "../../api/client";
+import { investigationApi, type EventDetail, type EventRow, type Run } from "../../api/investigation";
 import { Icon } from "../../components/Icon";
-import { Banner, Empty, useNow, useRole, useToast, InlineSkeleton, LoadError } from "../../components/ui";
-import { ago, dayTime, until, plural } from "../../format";
-import { count, eventTitle, longWhen, sourceInfo, themeLabel } from "../../plain";
+import { usePlaceNames } from "../../components/blocks";
+import { useNow, useRole } from "../../components/ui";
+import { ArrowLink } from "../../components/v2/ArrowLink";
+import { Button } from "../../components/v2/Button";
+import { Empty } from "../../components/v2/Empty";
+import { LoadError } from "../../components/v2/LoadError";
+import { useCrumbs } from "../../components/v2/Shell";
+import { StaleBanner } from "../../components/v2/StaleBanner";
+import { TabPanel, Tabs } from "../../components/v2/Tabs";
+import { ago, plural, until, ZONE_LABEL } from "../../format";
+import { count, notInvestigatedWhy } from "../../plain";
 import { DAYS, useRecentFindings } from "../findings/recent";
+import { investigationDidntRun } from "../findings/words";
+import { InvestigateNowButton, useInvestigationStatus } from "./investigate";
+import { ClearSimulated, EventsSkeleton, EventsTable, Note, Runs, RunningNote } from "./listParts";
+import { alertsByEvent, confirmedCount, ledeText, page, PAGE_SIZE, RUNS_LIMIT, sortEvents, tabRows, type Show, type Sort } from "./listWords";
+import { usePolling } from "../../components/usePolling";
+import "../../styles/v2/events.css";
 
-/** A theme tag in words ("Oil prices up"): the Overview and Radar use it too. */
-export const themeText = (t: Theme) => themeLabel(t);
+const REFRESH_MS = 30_000, EVENTS_LIMIT = 200, DETAIL_BATCH = 8, DETAIL_FRESH_MS = 90_000, DETAIL_MAX = 60;
+const CRUMBS = [{ label: "What it found" }, { label: "Events" }];
 
-const details = new Map<string, EventDetail>();
-/** Each listed event's detail (its checks), fetched once per page load and kept while the page is open. */
-export function useEventDetails(ids: string[]): Record<string, EventDetail> {
-  const [, bump] = useState(0);
+// ---------------------------------------------------------------- each event's detail (its products and last news)
+const details = new Map<string, { at: number; e: EventDetail }>();
+const missed = new Set<string>();
+/** The detail of each listed event, a few at a time: kept while the page is open and asked for again once it is a minute and a half old
+ *  (`version` changes with every reload of the list). What is on screen stays until the new answer is in. */
+export function useEventDetails(ids: string[], version: number): { byId: Record<string, EventDetail>; waiting: (id: string) => boolean } {
+  const [tick, bump] = useState(0);
   const key = ids.join(",");
+  // an event seen before (its own page, an earlier visit) fills its row at once; it counts as old, so it is asked for again below (F4)
+  const hydrate = (id: string) => { if (!details.has(id)) { const e = peek(() => investigationApi.event(id)); if (e) details.set(id, { at: 0, e }); } };
   useEffect(() => {
-    const todo = ids.filter(id => !details.has(id)).slice(0, 30);
+    const t = Date.now();
+    const todo = ids.filter(id => !missed.has(id) && (!details.has(id) || t - details.get(id)!.at > DETAIL_FRESH_MS)).slice(0, DETAIL_BATCH);
     if (!todo.length) return;
     let live = true;
-    Promise.all(todo.map(id => investigationApi.event(id).then(e => { details.set(id, e); }).catch(() => {})))
+    Promise.all(todo.map(id => investigationApi.event(id).then(e => { details.set(id, { at: Date.now(), e }); }).catch(() => { if (!details.has(id)) missed.add(id); })))
       .then(() => { if (live) bump(n => n + 1); });
     return () => { live = false; };
-  }, [key]);  // eslint-disable-line react-hooks/exhaustive-deps
-  return Object.fromEntries(ids.filter(id => details.has(id)).map(id => [id, details.get(id)!]));
+  }, [key, version, tick]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const byId = useMemo(() => { ids.forEach(hydrate); return Object.fromEntries(ids.filter(id => details.has(id)).map(id => [id, details.get(id)!.e])); },  // eslint-disable-line react-hooks/exhaustive-deps
+    [key, version, tick]);
+  return { byId, waiting: id => !details.has(id) && !missed.has(id) };
 }
 
-const RUN_BADGE: Record<Run["status"], [string, string]> = {
-  running: ["b-info", "RUNNING"], completed: ["b-ok", "DONE"], stopped_early: ["b-warn", "STOPPED EARLY"], failed: ["b-down", "FAILED"],
-};
+const SORTS: { id: Sort; label: string }[] = [
+  { id: "serious", label: "Most serious first" }, { id: "newest", label: "Newest first" }, { id: "impacts", label: "Most possible effects" },
+];
 
-export function useInvestigationStatus() {
-  const [status, setStatus] = useState<InvestigationStatus | null>(null);
-  const reload = useCallback(() => { investigationApi.status().then(setStatus).catch(() => {}); }, []);
-  useEffect(() => { reload(); }, [reload]);
-  return { status, reload };
-}
-
-export function InvestigateNowButton({ ids, onDone, small }: { ids?: string[]; onDone: () => void; small?: boolean }) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const go = async () => {
-    setBusy(true);
-    try {
-      const out = await investigationApi.investigateNow(ids);
-      const sent = out.items.reduce((n, r) => n + r.finding_ids.length, 0);
-      toast([sent ? `Sent ${plural(sent, "finding")} to the investigation agent.` : "",
-             out.developments.length ? `${out.developments.length} joined an open event as the same move continuing (${out.developments[0].event_title}).` : ""]
-        .filter(Boolean).join(" "));
-      onDone();
-    } catch (e) { toast(e instanceof ApiError ? e.full : String(e)); }
-    finally { setBusy(false); }
-  };
-  return <button className={`btn${small ? " btn--sm" : ""}`} type="button" onClick={go} disabled={busy} title="Skips the wait for the next batch">
-    <Icon name={busy ? "refresh" : "play"} className={busy ? "spin" : undefined} />Investigate now</button>;
-}
-
-function Runs({ runs, onChange }: { runs: Run[]; onChange: () => void }) {
-  const toast = useToast();
+export function EventsPage() {
+  useCrumbs(CRUMBS);
+  const { role } = useRole();
+  const admin = role === "platform_admin";
+  const [show, setShow] = useState<Show>("open");
+  const [sort, setSort] = useState<Sort>("serious");
+  const [sim, setSim] = useState(false);  // simulated events (from a series' "Simulate a move") stay out of the live picture unless asked for
+  const [shownN, setShownN] = useState(PAGE_SIZE);
+  const sortId = useId();
   const now = useNow(30_000);
-  const check = async (r: Run) => {
-    try { const x = await investigationApi.collect(r.run_id); toast(x.status === "running" ? "Still running; it's collected on the next tick." : "Collected."); onChange(); }
-    catch (e) { toast(e instanceof ApiError ? e.full : String(e)); }
-  };
+  const { status, reload: reloadStatus } = useInvestigationStatus();
+  const [events, setEvents] = useState<EventRow[] | null>(() => peek(() => investigationApi.events(EVENTS_LIMIT)) ?? null);  // seen before: shown at once (F4)
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [err, setErr] = useState<unknown>(null);
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
+  const recent = useRecentFindings();
+  const [toReview, setToReview] = useState(() => peek(() => alertsApi.summary())?.to_review ?? 0);
+  const [alerts, setAlerts] = useState<Map<string, number>>(() => alertsByEvent(peek(() => alertsApi.list({ status: "new" })) ?? []));
+
+  const load = useCallback(async () => {
+    try {
+      const e = await investigationApi.events(EVENTS_LIMIT);
+      setEvents(e); setErr(null); setLoadedAt(Date.now()); reloadStatus();
+      alertsApi.list({ status: "new" }).then(a => setAlerts(alertsByEvent(a))).catch(() => { /* the list reads without the alerts column */ });
+      alertsApi.summary().then(x => setToReview(x.to_review)).catch(() => {});
+    } catch (e) { setErr(e); }
+  }, [reloadStatus]);
+  const loadRuns = useCallback(() => { if (admin) investigationApi.runs(RUNS_LIMIT).then(setRuns).catch(() => {}); }, [admin]);
+  const reloadAll = useCallback(() => { load(); loadRuns(); }, [load, loadRuns]);
+  const refresh = () => { reloadAll(); recent.load(); };
+  const running = (status?.runs_running ?? 0) > 0;
+  useEffect(() => { reloadAll(); }, [reloadAll]);
+  usePolling(reloadAll, REFRESH_MS);  // passive: every 30 s, not while hidden (a run this viewer starts is followed by InvestigateNowButton)
+  useEffect(() => { setShownN(PAGE_SIZE); }, [show, sort, sim]);
+
+  const all = events ?? [];
+  const nSim = all.filter(e => e.world !== "live").length;
+  const counted = all.filter(e => sim || e.world === "live");  // what the tabs count
+  const rows = useMemo(() => sortEvents(tabRows(all, show, sim), sort), [events, show, sort, sim]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const { shown, left } = page(rows, shownN);
+
+  // the sentence under the heading counts the live open events, whatever the tab
+  const open = all.filter(e => e.world === "live" && e.status === "open");
+  const ids = useMemo(() => [...new Set([...shown.map(e => e.event_id), ...open.map(e => e.event_id)])].slice(0, DETAIL_MAX), [shown, events]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const { byId, waiting } = useEventDetails(ids, loadedAt ?? 0);
+  const openIn = open.map(e => byId[e.event_id]);
+  const detailsIn = open.length > 0 && open.length <= DETAIL_MAX && openIn.every(Boolean);
+  const products = detailsIn ? new Set(openIn.flatMap(d => d!.hypotheses.map(h => h.product_id))).size : null;
+  const lede = events === null ? null : ledeText({
+    open, products, confirmed: detailsIn ? confirmedCount(openIn) : null, validation: status ? status.validation : null,
+  });
+
+  const placeName = usePlaceNames(useMemo(() => [...new Set(shown.flatMap(e => e.places))], [shown]));
+
+  const inProgress = (recent.items ?? []).filter(f => f.status === "grouped").length;
+  const noEvent = (recent.items ?? []).filter(f => f.status === "set_aside");
+  // "set aside" holds both judgements and runs the agent refused: only the first are "no impact found"
+  const notInvestigated = noEvent.filter(investigationDidntRun).length;
+  const noImpact = noEvent.length - notInvestigated;
+
+  const nextBatch = status?.next_batch_at && status.connected ? (new Date(status.next_batch_at) <= now ? "very soon" : `in ${until(status.next_batch_at, now)}`) : null;
+  const tabs = [  // no counts until the list is in: "0" would say there are none
+    { id: "open", label: "Open", count: events && counted.filter(e => e.status === "open").length, countLabel: "open events" },
+    { id: "closed", label: "Closed", count: events && counted.filter(e => e.status === "closed").length, countLabel: "closed events" },
+    { id: "all", label: "All", count: events && counted.length, countLabel: "events" },
+  ].map(t => ({ ...t, count: t.count ?? undefined }));
+  const hasSim = admin && sim && (all.some(e => e.world === "sandbox") || runs.some(r => r.world === "sandbox"));
+
   return (
-    <div className="card mt16">
-      <div className="hd"><h2>Investigation runs</h2><span className="small muted">for the Platform Admin: each run sends a batch of findings to the investigation agent</span></div>
-      {!runs.length ? <div className="bd small muted">None yet.</div> : (
-        <div className="tblwrap"><table className="tbl">
-          <thead><tr><th>Started</th><th>Run</th><th>Status</th><th>Findings</th><th>Found</th><th>Error</th><th><span className="sr">Actions</span></th></tr></thead>
-          <tbody>{runs.map(r => (
-            <tr key={r.run_id}>
-              <td className="num">{dayTime(r.created_at)}<div className="sub">{ago(r.created_at, now)} · {r.trigger === "now" ? "investigate now" : "tick"}{r.world === "sandbox" ? " · sandbox" : ""}</div></td>
-              <td className="mono small">{r.run_id}</td>
-              <td><span className={`badge ${RUN_BADGE[r.status][0]}`}>{RUN_BADGE[r.status][1]}</span>{r.attempt > 1 && <div className="sub">attempt {r.attempt}</div>}</td>
-              <td className="num">{r.finding_ids.length}</td>
-              <td className="small">{r.status === "running" ? "—" : `${plural(r.events ?? 0, "event")}, ${plural(r.hypotheses ?? 0, "effect")}${r.validation ? `, ${plural(r.tasks ?? 0, "task")}` : ""}`}</td>
-              <td className="small mono" style={{ color: "var(--critical-ink)", maxWidth: 360 }}>{r.error}</td>
-              <td>{r.status === "running" && <button className="btn btn--sm" type="button" onClick={() => check(r)}><Icon name="refresh" />Check now</button>}</td>
-            </tr>))}</tbody>
-        </table></div>
+    <div className="v2-evs">
+      {err != null && events !== null && loadedAt != null && <StaleBanner loadedAt={loadedAt} now={now.getTime()} onRetry={refresh} />}
+
+      <header className="v2-evs-head">
+        <div className="v2-evs-head__t">
+          <h1 className="v2-evs-h1">Events</h1>
+          {lede && <p className="v2-evs-lede">
+            {lede.hot && <><b className="v2-evs-lede__hot">{lede.hot}</b> · </>}{lede.rest.join(" · ")}
+          </p>}
+        </div>
+        <div className="v2-evs-head__act">
+          {loadedAt != null && <span className="v2-meta">Updated {ago(new Date(loadedAt).toISOString(), now)}</span>}
+          <Button size="sm" variant="quiet" onClick={refresh}><Icon name="refresh" />Refresh</Button>
+          {hasSim && <ClearSimulated onDone={reloadAll} />}
+          {toReview > 0 && <Button as="link" to="/alerts" variant="primary" size="sm">Review {count(toReview, "alert")} →</Button>}
+        </div>
+      </header>
+
+      {events === null && err != null && <LoadError error={err} onRetry={refresh} what="the events" />}
+
+      {(admin ? status?.notes ?? [] : []).map(n => status!.connected ? <p key={n} className="v2-meta">{n}</p> : <Note key={n} tone="warn">{n}</Note>)}
+      {!admin && status && !status.connected && <Note tone="warn">New findings can't be investigated right now. Your Platform Admin has been told.</Note>}
+      {running && <RunningNote n={status!.runs_running} />}
+      {status && status.findings_waiting > 0 && (
+        <Note action={status.connected ? <InvestigateNowButton onDone={refresh} small /> : undefined}>
+          <b>{plural(status.findings_waiting, "finding")} waiting</b> to be investigated{nextBatch ? `, ${nextBatch}` : ""}.
+        </Note>
       )}
+
+      {(events !== null || err == null) && (
+        <Tabs label="Which events" tabs={tabs} value={show} onChange={id => setShow(id as Show)} className="v2-evs-tabs"
+          trailing={<label className="v2-evs-sort" htmlFor={sortId}>Sort
+            <Select inline id={sortId} value={sort} onChange={e => setSort(e.target.value as Sort)}>
+              {SORTS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </Select></label>}>
+          <TabPanel id={show}>
+            {nSim > 0 && <Checkbox className="v2-evs-sim" checked={sim} onChange={e => setSim(e.target.checked)} label={`Also show ${plural(nSim, "simulated event")} (from tests; not real)`} />}
+            {events === null ? <EventsSkeleton />
+              : !rows.length ? <EmptyList show={show} closed={counted.filter(e => e.status === "closed").length} />
+              : <>
+                <EventsTable rows={shown} details={byId} waiting={waiting} alerts={alerts} placeName={placeName} now={now}
+                  label={show === "open" ? "Open events" : show === "closed" ? "Closed events" : "All events"} />
+                {left > 0 && <div className="v2-evs-more">
+                  <Button variant="quiet" onClick={() => setShownN(n => n + PAGE_SIZE)}>Show {Math.min(left, PAGE_SIZE)} more ({plural(left, "event")} not shown)</Button></div>}
+                {events.length >= EVENTS_LIMIT && left === 0 && <p className="v2-meta v2-evs-cap">Showing the latest {EVENTS_LIMIT} events.</p>}
+                <p className="v2-meta v2-evs-foot">Times are in {ZONE_LABEL}. An event is something that happened in the world, traced to the products it could hit. It stays open while news about it keeps coming, then closes.</p>
+              </>}
+          </TabPanel>
+        </Tabs>
+      )}
+
+      {events !== null && (recent.items?.length ?? 0) > 0 && (noEvent.length > 0 || inProgress > 0) && (
+        <p className="v2-evs-findings">
+          {noEvent.length > 0 && <>This week, {noEvent.length === 1 ? "1 finding didn't" : `${noEvent.length} findings didn't`} make an event:{" "}
+            {noImpact} no impact found{notInvestigated > 0 && <>, <b className="v2-evs-warnword">{notInvestigated} couldn't be investigated</b> ({notInvestigatedWhy(noEvent.find(investigationDidntRun)?.outcome?.note)})</>}.{" "}</>}
+          {inProgress > 0 && <>{inProgress} {inProgress === 1 ? "is" : "are"} being investigated now.{" "}</>}
+          <ArrowLink to="/findings">See {noEvent.length > 0 ? "them" : "it"} in Findings</ArrowLink>
+          <span className="v2-sr"> (the last {DAYS} days)</span>
+        </p>
+      )}
+
+      {events !== null && admin && <Runs runs={runs} onChange={reloadAll} />}
     </div>
   );
 }
 
-function ClearSandbox({ onDone }: { onDone: () => void }) {
-  const toast = useToast();
-  const [asking, setAsking] = useState(false);
-  const clear = async () => {
-    try { const r = await investigationApi.clearSandbox(); toast(`Cleared ${plural(r.findings, "simulated finding")} and ${plural(r.investigations, "run")}.`); onDone(); }
-    catch (e) { toast(e instanceof ApiError ? e.full : String(e)); }
-    finally { setAsking(false); }
-  };
-  return asking ? <span className="row" style={{ gap: 6 }}><span className="small">Remove every simulated finding, run and event?</span>
-    <button className="btn btn--danger btn--sm" type="button" onClick={clear}>Clear</button>
-    <button className="btn btn--sm" type="button" onClick={() => setAsking(false)}>Cancel</button></span>
-    : <button className="btn" type="button" onClick={() => setAsking(true)}><Icon name="trash" />Clear simulated</button>;
-}
-
-type Sort = "newest" | "impacts";
-export function EventsPage() {
-  const { role } = useRole();
-  const admin = role === "platform_admin";
-  const [show, setShow] = useState<"open" | "closed" | "all">("open");
-  const [sort, setSort] = useState<Sort>("newest");
-  const [sim, setSim] = useState(false);  // simulated events (from a series' "Simulate a move") stay out of the live picture unless asked for
-  const now = useNow(30_000);
-  const { status, reload: reloadStatus } = useInvestigationStatus();
-  const [events, setEvents] = useState<EventRow[] | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [err, setErr] = useState<unknown>(null);
-  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
-  const recent = useRecentFindings();
-  const [toReview, setToReview] = useState(0);
-  useEffect(() => { alertsApi.summary().then(x => setToReview(x.to_review)).catch(() => {}); }, []);
-  const load = useCallback(async () => {
-    try {
-      const [e, r] = await Promise.all([investigationApi.events(), investigationApi.runs()]);
-      setEvents(e); setRuns(r); setErr(null); setLoadedAt(new Date()); reloadStatus();
-    } catch (e) { setErr(e); }
-  }, [reloadStatus]);
-  const refresh = () => { load(); recent.load(); };
-  const inProgress = (recent.items ?? []).filter(f => f.status === "grouped");
-  const noEvent = (recent.items ?? []).filter(f => f.status === "set_aside");
-  useEffect(() => { load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
-  const nSim = (events ?? []).filter(e => e.world !== "live").length;
-  const shown = (events ?? []).filter(e => sim || e.world === "live");  // what the status filter counts
-  const rows = useMemo(() => (events ?? []).filter(e => (show === "all" || e.status === show) && (sim || e.world === "live"))
-    .sort((a, b) => sort === "impacts" ? b.hypotheses - a.hypotheses || (a.anchor < b.anchor ? 1 : -1) : (a.anchor < b.anchor ? 1 : -1)), [events, show, sim, sort]);
-  const ev = useEventDetails(rows.map(e => e.event_id));
-  // the headline each event came from: its first finding, when it's among the recent ones
-  const byId = useMemo(() => new Map((recent.items ?? []).map(f => [f.finding_id, f])), [recent.items]);
-  const live = (events ?? []).filter(e => e.world === "live");
-  const open = live.filter(e => e.status === "open");
-  const bad = open.filter(e => e.tone === "bad" || e.tone === "mixed").length;
+function EmptyList({ show, closed }: { show: Show; closed: number }) {
+  if (show === "closed") return <Empty title="No closed events">An event closes when no new news about it has come in for a while.</Empty>;
   return (
-    <div className="page">
-      <PageHeader title="Events"
-        status={events === null ? "" : open.length ? <><b className="ink">{count(open.length, "open event")}</b>{bad ? `, ${bad} bad for you` : ""}</> : "No open events right now"}
-        actions={<>
-          <span className="small muted">Updated {loadedAt ? ago(loadedAt.toISOString(), now) : ""}</span>
-          <button className="btn" type="button" onClick={refresh}><Icon name="refresh" />Refresh</button>
-          {sim && ((events ?? []).some(e => e.world === "sandbox") || runs.some(r => r.world === "sandbox")) ? <ClearSandbox onDone={load} /> : null}
-          {toReview > 0 && <Link className="btn btn--primary" to="/alerts"><Icon name="alert" />Review {count(toReview, "alert")}</Link>}
-        </>}
-        help={<HowItWorks><p>An event is something that happened in the world, traced to the products it could hit. It stays open while news about it keeps coming, then closes.</p></HowItWorks>} />
-      <div className="banners">
-        {err != null && <LoadError error={err} onRetry={refresh} what="the events" />}
-        {admin && status?.notes.map(n => <Banner key={n} kind={status.connected ? "info" : "warn"} icon="info">{n}</Banner>)}
-        {!admin && status && !status.connected && <Banner kind="warn" icon="warn">New findings can't be investigated right now. Your Platform Admin has been told.</Banner>}
-        {status && status.findings_waiting > 0 && (
-          <Banner kind="info" icon="info" action={status.connected ? <InvestigateNowButton onDone={refresh} small /> : undefined}>
-            <b>{plural(status.findings_waiting, "finding")} waiting</b> to be investigated
-            {status.next_batch_at && status.connected ? <>, {new Date(status.next_batch_at) <= now ? "very soon" : `in ${until(status.next_batch_at, now)}`}.</> : "."}
-          </Banner>
-        )}
-      </div>
-      {events !== null && <StatTiles label="Events in short" items={[
-        { value: open.length, label: "Open events", sub: open.length ? "news still coming in" : "none right now", tone: open.length ? "blue" : "grey", icon: "events" },
-        { value: bad, label: "Bad for you", sub: "open events", tone: bad ? "red" : "grey", icon: "bad" },
-        { value: inProgress.length, label: "Being investigated", sub: inProgress.length ? inProgress[0].title : "nothing right now", tone: inProgress.length ? "blue" : "grey", icon: "search" },
-        { value: noEvent.length, label: "No impact found", sub: `last ${DAYS} days`, tone: "grey", icon: "check" },
-      ]} />}
-      <div className="filters">
-        <FlowFilter label="Which events" value={show} onChange={setShow} all={{ key: "all", label: "All", count: shown.length }}
-          steps={[{ key: "open", label: "Open", count: shown.filter(e => e.status === "open").length }, { key: "closed", label: "Closed", count: shown.filter(e => e.status === "closed").length }]} />
-        <label className="sortby small">Sort <select className="input" value={sort} onChange={e => setSort(e.target.value as Sort)}>
-          <option value="newest">Newest first</option><option value="impacts">Most possible impacts</option></select></label>
-        {nSim > 0 && <label className="check small"><input type="checkbox" checked={sim} onChange={e => setSim(e.target.checked)} /> Also show {plural(nSim, "simulated event")} (from tests; not real)</label>}
-        <span className="spacer" />
-        {(inProgress.length > 0 || noEvent.length > 0) && <Link className="small" to="/findings">See all findings</Link>}
-      </div>
-      <div className="card mt12">
-        {events === null ? (err == null && <InlineSkeleton />) : !rows.length ? (
-          <Empty icon="events" title={show === "open" ? "No open events" : "No events here"} actions={<Link className="btn" to="/studio"><Icon name="studio" />Try a what-if in the Scenario Studio</Link>}>
-            When Amiri Agent traces news or a price move to your products, the event appears here.</Empty>
-        ) : (
-          <ul className="evlist" aria-label="Events">{rows.map(e => {
-            const f0 = byId.get(e.finding_ids[0]), f = f0?.outcome?.event_id === e.event_id ? f0 : undefined, si = f ? sourceInfo(f.source) : null;
-            return (
-              <li key={e.event_id}>
-                <Link className="evrow" to={`/events/${e.event_id}`}>
-                  <span className={`evrow-ico tone-${e.tone}`}><Icon name="events" /></span>
-                  <span className="evrow-main">
-                    <span className="row-top"><b className="row-l">{eventTitle(e)}</b><TonePill tone={e.tone} />
-                      {e.world !== "live" && <span className="pill t-blue">Simulated</span>}
-                      {e.status === "closed" && <span className="pill t-grey">Closed</span>}</span>
-                    {f && <span className="evrow-src">{si && <Icon name={si.icon} />}<span>{f.title}</span></span>}
-                    <span className="evrow-tags">{e.themes.map((t, i) => <span key={i} className="chip">{themeLabel(t)}</span>)}
-                      {e.places.length > 0 && <span className="evrow-where"><Icon name="pin" /><Places codes={e.places} max={2} /></span>}</span>
-                  </span>
-                  <span className="evrow-side">
-                    <span className="evrow-n"><b>{e.hypotheses}</b> {e.hypotheses === 1 ? "possible impact" : "possible impacts"}</span>
-                    <CheckBrief e={ev[e.event_id]} />
-                    <span className="evrow-when" title={longWhen(e.anchor)}>{dayTime(e.anchor)}</span>
-                  </span>
-                  <Icon name="chevron" className="row-go" />
-                </Link>
-              </li>);
-          })}</ul>
-        )}
-      </div>
-      {admin && <Runs runs={runs} onChange={load} />}
-    </div>
+    <Empty title={show === "open" ? "Nothing open right now" : "No events yet"}
+      action={<Button as="link" to="/studio">Try a what-if in the Scenario Studio</Button>}>
+      When AMIRI Agent traces news or a price move to your products, the event appears here.
+      {show === "open" && closed > 0 && <> {plural(closed, "closed event")} can be found under Closed.</>}
+    </Empty>
   );
 }
