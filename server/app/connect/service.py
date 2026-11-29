@@ -7,7 +7,8 @@ The institution's data comes from one source at a time:
 - `url`: the institution's own reference API at an address (PUT /api/v1/data-connection), read over the network
   through address.SafeTransport. Its key, if any, is stored encrypted with DATA_SECRET_KEY and never returned.
 A new import or a saved address replaces the source before and needs checking and approving again, like any changed
-connection."""
+connection. Disconnecting (DELETE /api/v1/data-connection) removes the source: the file's data, or the address and
+its key, go; the approval is withdrawn and validation is off, so the page is back to "no data connected"."""
 
 import base64
 import hashlib
@@ -222,6 +223,22 @@ class DataConnection:
                      base_url = NULL, openapi_url = NULL, auth_header = NULL, auth_value = NULL,
                      approved_check_id = NULL, approved_at = NULL, approved_by = NULL, validation_enabled = false,
                      updated_at = excluded.updated_at, updated_by = excluded.updated_by""", (now, actor))
+        self._key = None
+        return await self.view()
+
+    async def disconnect(self, actor: str) -> dict:
+        """Removes the data source, whichever it is: the imported data, or the API's address and its stored key. The
+        approval goes and validation is switched off. The row stays, with its version moved on, so a check made
+        before can never pass for the connection after."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute("TRUNCATE ops.imported_series")
+            await conn.execute("DELETE FROM ops.imported_data")
+            await conn.execute(
+                """UPDATE ops.data_connection SET version = version + 1, source = 'imported',
+                     base_url = NULL, openapi_url = NULL, auth_header = NULL, auth_value = NULL,
+                     approved_check_id = NULL, approved_at = NULL, approved_by = NULL, validation_enabled = false,
+                     updated_at = %s, updated_by = %s
+                   WHERE id = 1""", (self.clock.now(), actor))
         self._key = None
         return await self.view()
 

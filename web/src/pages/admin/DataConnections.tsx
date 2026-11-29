@@ -5,7 +5,8 @@
 // The server holds one source at a time. A sample is the example file (GET data-connection:example, with the chosen
 // conditions) sent to the same import as a file of your own; an address is saved with PUT data-connection. Changing the
 // source withdraws the approval (the server does it; the page says so). The demo lock greys out what writes: importing
-// (sample or file), saving the address, Approve and the checks switch. Check stays open.
+// (sample or file), saving the address, Disconnect, Approve and the checks switch. Check stays open. Disconnect removes
+// whatever is connected (DELETE data-connection) and the page is back to "no data connected".
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInstallation } from "../../App";
 import { connectApi, type Connection, type Report } from "../../api/connect";
@@ -18,7 +19,7 @@ import { useCrumbs } from "../../components/v2/Shell";
 import { Skeleton } from "../../components/v2/Skeleton";
 import { StaleBanner } from "../../components/v2/StaleBanner";
 import { person, when } from "../../format";
-import { ApiForm, Conditions, FileImport, SourceCards, Steps, UseSample } from "./dataParts";
+import { ApiForm, Conditions, Disconnect, FileImport, SourceCards, Steps, UseSample } from "./dataParts";
 import { defaultOn, hostOf, plantedIds, stepStrip, sourceOfConnection, type Kind, type SourceId } from "./dataWords";
 import { ResultPanel } from "./ResultPanel";
 import "../../styles/v2/admin.css";
@@ -133,6 +134,7 @@ export function DataConnectionsPage() {
           {sample ? <Conditions kind={kind} on={on} onToggle={toggle}><UseSample kind={kind} on={on} conn={conn} locked={locked} onImported={imported} /></Conditions>
             : <section><div className="v2-ad-h2row"><h2 className="v2-ad-h2">2 · Conditions</h2><span className="v2-ad-opt">optional</span></div>
               <p className="v2-ad-fine">{choice === "file" ? "A file brings its own figures, so there is nothing to set here." : choice === "api" ? "Your API brings its own figures, so there is nothing to set here." : "Conditions are for the samples: pick one above to choose what its data shows."}</p></section>}
+          <Disconnect conn={conn} locked={locked} onDone={c => { setChoice(null); imported(c); }} />
         </div>
         <ResultPanel conn={conn} report={report} history={history} current={current} names={names} checking={checking} locked={locked}
           onCheck={run} onApprove={approve} onValidation={validation} onPick={pick} />

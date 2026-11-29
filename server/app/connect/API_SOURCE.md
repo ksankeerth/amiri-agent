@@ -38,6 +38,11 @@ still allowed (the prototype: no authorization). The key goes only to the base a
 OpenAPI document elsewhere; it is never written to the reports (an API that echoes it back has it replaced by
 `[key hidden]`). If `DATA_SECRET_KEY` changes or goes, a check answers `409 secret_unreadable`: enter the key again.
 
+**Disconnecting.** `DELETE /api/v1/data-connection` (also refused under `DEMO_LOCK`) removes whatever is connected: an
+imported file's figures, or an address with its key. The approval is withdrawn and validation is switched off; `GET`
+then says `configured: false`, and a check answers `409 not_configured`. The connection's version moves on, so a
+check made before never counts for whatever is connected next. With nothing connected it does nothing.
+
 ## Which addresses are called
 
 Checked when saved (`422 unsafe_url`, with `errors[0].field` `base_url` or `openapi_url`), again before every check

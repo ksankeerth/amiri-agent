@@ -1,5 +1,5 @@
 """The Platform Admin's data connection: import the institution's data (a JSON file) or connect its API at an
-address, download an example file, Check, the reports, Approve, and the validation switch."""
+address, disconnect it, download an example file, Check, the reports, Approve, and the validation switch."""
 
 from typing import Annotated, Literal
 
@@ -49,6 +49,13 @@ async def get_connection(request: Request):
 async def put_connection(request: Request, body: ConnectionIn, actor: Actor = None):
     demo_lock.guard()
     return await svc(request).put(body.model_dump(), who(actor, None)[0])
+
+
+@router.delete("/data-connection", summary="Disconnect the institution's data: the imported data, or the API's "
+               "address and its stored key, are removed; the approval is withdrawn and validation is switched off")
+async def delete_connection(request: Request, actor: Actor = None):
+    demo_lock.guard()
+    return await svc(request).disconnect(who(actor, None)[0])
 
 
 @router.post("/data-connection:import", summary="Import the institution's data (amiri-institution-data/1 JSON as the "

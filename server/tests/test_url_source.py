@@ -1,7 +1,8 @@
 """The API address source (PUT /api/v1/data-connection): addresses are checked when saved and again before each
 check; the key is refused without DATA_SECRET_KEY, stored encrypted with it, never returned, kept only for the same
 header and server, and kept out of the reports; switching between an imported file and an address, either way,
-needs checking and approving again; and the demo lock covers it."""
+needs checking and approving again; disconnecting removes the source (and the key); and the demo lock covers
+both."""
 
 import httpx
 import pytest
@@ -219,3 +220,51 @@ async def test_the_demo_lock_covers_saving_an_address(client, env, dns):
     assert r.status_code == 403 and r.json()["code"] == "demo_locked"
     assert dns.asked == []  # refused before anything was looked up
     assert (await client.get(C)).json()["configured"] is False
+
+
+async def test_disconnecting_removes_the_api_and_its_key(client, app, env, dns, sql):
+    env.setenv("DATA_SECRET_KEY", "k" * 40)
+    await put(client, auth_header="Authorization", auth_value=KEY)
+    through(app, lambda request: httpx.Response(503))
+    old = (await client.post(f"{C}:check", headers=ME)).json()
+    r = await client.delete(C, headers=ME)
+    assert r.status_code == 200
+    v = r.json()
+    assert v["configured"] is False and v["source"] is None and v["approved"] is None
+    assert v["validation_enabled"] is False and v["latest_check"]["check_id"] == old["check_id"]
+    assert v["latest_check"]["current"] is False  # the check before describes a connection that is gone
+    row = (await sql("SELECT * FROM ops.data_connection"))[0]
+    assert row["base_url"] is None and row["auth_value"] is None and row["auth_header"] is None
+    assert row["approved_check_id"] is None and row["validation_enabled"] is False and row["version"] == 2
+    assert (await client.post(f"{C}:check", headers=ME)).json()["code"] == "not_configured"
+    assert not await app.state.data_connection.validation_on()
+
+
+async def test_disconnecting_removes_an_imported_file(client, app, env, sql):
+    await connect(client, app, products=["pawning"])
+    assert (await client.post(f"{C}:check", headers=ME)).json()["status"] in ("ready", "ready_with_gaps")
+    assert (await client.post(f"{C}:approve", headers=ME)).json()["approved"]
+    env.setenv("METRICS_VALIDATION", "on")
+    assert (await client.put("/api/v1/validation", json={"enabled": True}, headers=ME)).json()["validation_enabled"]
+    v = (await client.delete(C, headers=ME)).json()
+    assert v["configured"] is False and v["approved"] is None and v["validation_enabled"] is False
+    assert (await sql("SELECT count(*) AS n FROM ops.imported_series"))[0]["n"] == 0
+    assert (await sql("SELECT count(*) AS n FROM ops.imported_data"))[0]["n"] == 0
+    assert not await app.state.data_connection.validation_on()
+    # connecting again starts over: a new version, to check and approve
+    v = await connect(client, app, products=["pawning"])
+    assert v["configured"] is True and v["approved"] is None and v["version"] == 3
+
+
+async def test_disconnecting_with_nothing_connected_is_harmless(client, sql):
+    v = (await client.delete(C, headers=ME)).json()
+    assert v["configured"] is False
+    assert await sql("SELECT * FROM ops.data_connection") == []
+
+
+async def test_the_demo_lock_covers_disconnecting(client, app, env, dns):
+    await put(client)
+    env.setenv("DEMO_LOCK", "true")
+    r = await client.delete(C, headers=ME)
+    assert r.status_code == 403 and r.json()["code"] == "demo_locked"
+    assert (await client.get(C)).json()["source"] == "url"  # still connected

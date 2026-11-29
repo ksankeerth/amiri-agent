@@ -137,6 +137,26 @@ export function resetWords(current: "api" | "imported" | null, next: "api" | "im
   return "Replaces the data now loaded. You check and approve again.";
 }
 
+// ---------------------------------------------------------------- disconnecting
+type Connected = { configured: boolean; source?: "imported" | "url" | null; base_url?: string | null; auth_set?: boolean;
+  imported?: { about: string | null; file_name: string | null } | null };
+/** What is connected, as the Disconnect line and its question name it: the API's host, the file's name, or the sample. */
+export function connectedName(c: Connected): string | null {
+  if (!c.configured) return null;
+  const s = sourceOfConnection(c);
+  if (s === "api") return hostOf(c.base_url) ?? "your API";
+  if (s === "bank") return "the sample bank";
+  if (s === "insurer") return "the sample insurer";
+  return c.imported?.file_name ?? "your JSON file";
+}
+/** What disconnecting does, said before it is done. */
+export function disconnectWords(c: Connected): string {
+  const gone = sourceOfConnection(c) === "api"
+    ? `Its address${c.auth_set ? " and stored key are" : " is"} deleted`
+    : "Its figures are deleted from AMIRI Agent";
+  return `Checks stop using its data. ${gone}, the approval is withdrawn and the checks switch goes off. You can connect again at any time; it then needs a new check and approval.`;
+}
+
 // ---------------------------------------------------------------- the five-step strip
 export interface StepFacts {
   source: SourceId | null; fileName: string | null;

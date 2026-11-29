@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addressHint, apiRefusal, approveWhy, checkPill, conditionsFor, conformanceLine, coverageCounts, coverageHeadline, defaultOn, hostOf, keyWords, metricLabel,
+  addressHint, apiRefusal, approveWhy, checkPill, conditionsFor, connectedName, disconnectWords, conformanceLine, coverageCounts, coverageHeadline, defaultOn, hostOf, keyWords, metricLabel,
   moreConditions, moreLine, plantedIds, productDetail, resetWords, sampleOff, scenarioParam, SOURCES, sourceName, sourceOf, sourceOfConnection, sourceTitle,
   stateLine, stepStrip, validationWhy, versionWords,
 } from "./dataWords.ts";
@@ -182,4 +182,18 @@ test("switching between a file and an address says plainly that the approval goe
   assert.match(resetWords("api", "api")!, /replaces the address now connected, and withdraws its approval/);
   assert.equal(resetWords("imported", "imported"), "Replaces the data now loaded. You check and approve again.");
   for (const [a, b] of [["imported", "api"], ["api", "imported"], ["api", "api"]] as const) assert.match(resetWords(a, b)!, /check and approve again\.$/);
+});
+
+test("disconnecting names what is connected and says what goes", () => {
+  const api = { configured: true, source: "url" as const, base_url: "https://data.bank.example/metrics/v1", auth_set: true, imported: null };
+  assert.equal(connectedName(api), "data.bank.example");
+  assert.equal(connectedName({ ...api, base_url: "not an address" }), "your API");
+  assert.equal(connectedName({ configured: false, source: null }), null);
+  const file = { configured: true, source: "imported" as const, imported: { about: null, file_name: "bank.json" } };
+  assert.equal(connectedName(file), "bank.json");
+  assert.equal(connectedName({ ...file, imported: { about: null, file_name: null } }), "your JSON file");
+  assert.match(disconnectWords(api), /address and stored key are deleted/);
+  assert.match(disconnectWords({ ...api, auth_set: false }), /address is deleted/);
+  assert.match(disconnectWords(file), /figures are deleted/);
+  for (const c of [api, file]) assert.match(disconnectWords(c), /approval is withdrawn and the checks switch goes off/);
 });

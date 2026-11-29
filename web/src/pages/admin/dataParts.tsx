@@ -1,17 +1,18 @@
-// The left side of the Data connection page: the five-step strip, the source cards, the sample's conditions, and the
-// file import (choose, look at it, confirm). The check's result is in ResultPanel.tsx.
+// The left side of the Data connection page: the five-step strip, the source cards, the sample's conditions, the
+// file import (choose, look at it, confirm), the API form, and Disconnect. The check's result is in ResultPanel.tsx.
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { connectApi, type Connection } from "../../api/connect";
 import { useRefusalToast, useToast } from "../../components/ui";
 import { Button } from "../../components/v2/Button";
+import { Dialog } from "../../components/v2/Dialog";
 import { RadioGroup, Switch } from "../../components/v2/Choice";
 import { Field, Input } from "../../components/v2/Field";
 import { FileDrop } from "../../components/v2/FilePicker";
 import { Pill } from "../../components/v2/Pill";
 import { plural } from "../../format";
 import {
-  addressHint, apiRefusal, CONDITIONS_SHOWN, conditionsFor, moreConditions, moreLine, resetWords, sampleOff, scenarioParam, SOURCES, sourceTitle, startWords,
+  addressHint, apiRefusal, CONDITIONS_SHOWN, conditionsFor, connectedName, disconnectWords, moreConditions, moreLine, resetWords, sampleOff, scenarioParam, SOURCES, sourceTitle, startWords,
   type ApiRefusal, type Kind, type SourceId, type StripStep,
 } from "./dataWords";
 import { bulkWords, coverWords, dateWords, fileProblem, peekImport, rangeWords, sizeWords, uploadWords, type Peek, type UploadProblem } from "./importWords";
@@ -260,5 +261,32 @@ export function ApiForm({ conn, kind, locked, onSaved }: { conn: Connection; kin
         <p className="v2-ad-fine">{reset ?? "Nothing is called until you press Check. Then you approve it."}</p>
       </div>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------- disconnect
+/** What is connected now, and a quiet way to remove it (asked first). Shown only while something is connected. */
+export function Disconnect({ conn, locked, onDone }: { conn: Connection; locked: boolean; onDone: (c: Connection) => void }) {
+  const toast = useToast(), refuse = useRefusalToast();
+  const [asking, setAsking] = useState(false), [busy, setBusy] = useState(false);
+  const name = connectedName(conn);
+  if (!name) return null;
+  const go = async () => {
+    setBusy(true);
+    try { const c = await connectApi.disconnect(); setAsking(false); toast(`Disconnected ${name}. Checks no longer use its data.`); onDone(c); }
+    catch (e) { refuse(e, "Couldn't disconnect"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="v2-ad-disc" aria-label="Connected now">
+      <p className="v2-ad-fine">Connected now: <b>{name}</b></p>
+      <Button variant="quiet" size="sm" locked={locked} onClick={() => setAsking(true)}>Disconnect</Button>
+      {asking && (
+        <Dialog tone="danger" title={`Disconnect ${name}?`} onClose={() => { if (!busy) setAsking(false); }}
+          actions={<><Button onClick={() => setAsking(false)} disabled={busy}>Cancel</Button>
+            <Button variant="primary" locked={locked} busy={busy} busyLabel="Disconnecting…" onClick={go}>Disconnect</Button></>}>
+          <p>{disconnectWords(conn)}</p>
+        </Dialog>)}
+    </section>
   );
 }

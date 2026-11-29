@@ -58,6 +58,9 @@ export const connectApi = {
   get: () => api<Connection>(C),
   /** Connect the API at an address: it replaces the source before, so it is checked and approved again. */
   save: (a: ApiAddress) => api<Connection>(C, { method: "PUT", json: a }),
+  /** Disconnect whatever is connected: the file's figures, or the API's address and key, are deleted; the approval and
+   *  the checks switch go. */
+  disconnect: () => api<Connection>(C, { method: "DELETE" }),
   /** The file as it is, as the body: the server checks it, and nothing is stored unless all of it is valid. */
   importFile: (file: Blob, name: string) => api<Connection>(`${C}:import?file_name=${encodeURIComponent(name)}`,
     { method: "POST", body: file, headers: { "content-type": "application/json" } }),
