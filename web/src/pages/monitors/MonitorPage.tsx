@@ -33,8 +33,9 @@ import { landed } from "../findings/words";
 import { pollRun, POLL_EVERY_MS, POLL_FOR_MS } from "../events/poll";
 import { Approval, Checks, Details, Examples, PaneTop, Question, Reaches, Versions } from "./pane";
 import { errorsOf, exposureOptions, MonitorForm } from "./form";
+import { watchRun } from "../../components/v2/RunWatcher";
 import {
-  awaitingApproval, changedSince, changesText, checkDoneText, DONE_WORDS, findingsByCheck, investigatedText, refusalTitle, slotsWords, waitingOn,
+  awaitingApproval, changedSince, changesText, DONE_WORDS, findingsByCheck, refusalTitle, slotsWords, waitingOn,
   type FormErrors,
 } from "./words";
 
@@ -114,30 +115,26 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
     todo.forEach(x => inflight.current.add(x));
     setWatching(inflight.current.size);
     const open = new Set(todo);
-    let linked = 0;
     pollRun({
       wait: sleep, cancelled: () => !alive.current, every: POLL_EVERY_MS, forAtMost: POLL_FOR_MS,
       stillRunning: async () => {
         const rows = await Promise.all([...open].map(x => investigationApi.finding(x).catch(() => null)));   // a failed ask is asked again
-        for (const f of rows) if (f && landed(f.status)) { open.delete(f.finding_id); if (f.status === "linked") linked++; }
+        for (const f of rows) if (f && landed(f.status)) open.delete(f.finding_id);
         return open.size > 0;
       },
-    }).then(async end => {
+    }).then(async () => {
       todo.forEach(x => inflight.current.delete(x));
       if (!alive.current) return;
       setWatching(inflight.current.size);
-      await load();
-      const words = investigatedText(end, linked);
-      if (words) toast(words);
+      await load();   // the toast is the run watcher's (it follows these findings on any page)
     });
-  }, [load, toast]);
+  }, [load]);
 
   const checkEnded = useCallback(async (r: CheckRow, test: boolean) => {
-    toast(checkDoneText(r, test));
-    onChanged();   // the list's "fired 2 h ago"
+    onChanged();   // the toast is the run watcher's   // the list's "fired 2 h ago"
     const d = await load();
     if (d && !test && r.status !== "failed") watchFindings(waitingOn(d.findings, r.run_id));
-  }, [load, onChanged, toast, watchFindings]);
+  }, [load, onChanged, watchFindings]);
 
   const checkNow = async () => {
     if (!m) return;
@@ -145,6 +142,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
     setStarting(true);
     try {
       const first = await monitorsApi.runNow(m.monitor_id);
+      watchRun({ kind: "monitor", run_id: first.run_id, monitor_id: m.monitor_id, label: m.name, test });   // says what came back, on any page
       if (first.status !== "running") { await checkEnded(first, test); return; }
       load();
       setRunWait(first.run_id);
@@ -155,7 +153,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
       });
       if (!alive.current) return;
       setRunWait(null);
-      if (end === "timeout") { toast("Still working; it will appear here."); load(); return; }
+      if (end === "timeout") { load(); return; }   // the run watcher keeps asking, and says when it ends
       await checkEnded(last, test);
     } catch (e) {
       refuse(e, refusalTitle((e as ApiError | undefined)?.code));

@@ -3,6 +3,7 @@
 // the page refreshes itself every minute (not while the tab is hidden). Opening an impact shows it as expected (the
 // AI's assessment) against your data (counted by code). The states: nothing exposed, closed, stopped early, running.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { watchRun } from "../../components/v2/RunWatcher";
 import { useLocation, useParams } from "react-router-dom";
 import { alertsApi, type AlertItem } from "../../api/alerts";
 import { ApiError, peek } from "../../api/client";
@@ -85,6 +86,8 @@ function EventDetailView({ id, enter }: { id: string; enter: boolean }) {
       const out = await investigationApi.investigateNow();
       const sent = out.items.reduce((n, r) => n + r.finding_ids.length, 0);
       toast(sent ? `Sent ${plural(sent, "finding")} to the investigation agent.` : "Nothing new to investigate.");
+      const running = out.items.filter(r => r.status === "running");
+      if (running.length) watchRun({ kind: "investigation", run_ids: running.map(r => r.run_id) });   // says what came back, on any page
       load();
     } catch (x) { refuse(x); }
     finally { setBusy(false); }
