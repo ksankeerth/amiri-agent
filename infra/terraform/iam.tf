@@ -33,7 +33,7 @@ locals {
 
 resource "google_service_account" "sa" {
   for_each     = local.accounts
-  account_id   = "amiri-${each.key}"
+  account_id   = "amiri-${replace(each.key, "_", "-")}" # an account id has no underscores: amiri-sample-api
   display_name = each.value
   depends_on   = [google_project_service.apis]
 }
