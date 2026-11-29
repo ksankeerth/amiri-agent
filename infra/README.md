@@ -113,6 +113,7 @@ and switch checks on. It is `https` and public, so the server accepts it.
 |---|---|
 | `sample_api_enabled` | `false` (default): no second service. `true`: the service above |
 | `sample_api_scenario` | what it plants: empty for the demo's own effect (the bank: remittances fall; the insurer: floods), `none` for clean data, or condition ids (`app/mockinst/conditions.py`), comma-separated |
+| `sample_api_profile` | whose figures it serves: empty for the bundled demo of each kind (the bank: Serendib Commercial Bank), or a demo folder with a `profile.json`, e.g. `austin-tech-bank` (its products, so a check finds what the story needs) |
 | `sample_api_key_enabled` | `true`: it asks for a key, to show key authorization. Needs the `SAMPLE_API_KEY` secret: `terraform apply` makes it (`deploy.sh` base first), `secrets.sh SAMPLE_API_KEY` fills it, then `deploy.sh` again. Type the same key into **Key** (header `Authorization`; `Bearer <key>` or the bare key) |
 
 Turn it off again with `sample_api_enabled = false` and `deploy.sh`; a connection that points at it then fails its next

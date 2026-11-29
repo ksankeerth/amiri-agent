@@ -21,6 +21,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY server/app ./app
 RUN uv sync --frozen --no-dev
 COPY --from=web /web/dist /srv/web/dist
+# the demo institutions' profiles, for the live sample API (SAMPLE_API_PROFILE=/srv/profiles/<demo folder>.json)
+COPY demo/austin-tech-bank/profile.json /srv/profiles/austin-tech-bank.json
 ENV PATH=/srv/venv/bin:$PATH WEB_DIST=/srv/web/dist
 RUN useradd --system --uid 10001 amiri
 USER amiri

@@ -1,4 +1,4 @@
-# docker build -f server/Dockerfile . reads only web/ and server/; keep secrets and local state out of the context
+# docker build -f server/Dockerfile . reads only web/, server/ and demo/*/profile.json; keep secrets and local state out of the context
 **/.env
 **/.env.*
 !**/.env.example

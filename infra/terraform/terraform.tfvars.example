@@ -22,6 +22,7 @@ budget_amount      = 20
 # server, no database). Connect its address on Data connections ("Your bank's API"); `terraform output sample_api_url`.
 # sample_api_enabled     = true
 # sample_api_scenario    = ""    # "" the demo's own effect, "none" clean data, or condition ids
+# sample_api_profile     = "austin-tech-bank" # "" the bundled demo; or a demo/ folder with a profile.json
 # sample_api_key_enabled = false # true: it asks for a key (infra/scripts/secrets.sh SAMPLE_API_KEY)
 
 prototype_reset = true

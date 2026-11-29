@@ -235,7 +235,10 @@ resource "google_cloud_run_v2_service" "sample_api" {
         startup_cpu_boost = true
       }
       dynamic "env" {
-        for_each = merge(local.log_env, { SAMPLE_API_SCENARIO = var.sample_api_scenario })
+        for_each = merge(local.log_env, {
+          SAMPLE_API_SCENARIO = var.sample_api_scenario
+          SAMPLE_API_PROFILE  = var.sample_api_profile == "" ? "" : "/srv/profiles/${var.sample_api_profile}.json"
+        })
         content {
           name  = env.key
           value = env.value

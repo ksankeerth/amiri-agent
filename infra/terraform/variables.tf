@@ -124,6 +124,16 @@ variable "sample_api_scenario" {
   default     = ""
 }
 
+variable "sample_api_profile" {
+  description = "Which demo institution shapes the sample API's figures (SAMPLE_API_PROFILE): empty for the bundled demo of each kind (the bank: Serendib Commercial Bank), or the name of a folder under demo/ that has a profile.json, e.g. austin-tech-bank. The image carries those profiles in /srv/profiles."
+  type        = string
+  default     = ""
+  validation {
+    condition     = can(regex("^[a-z0-9-]*$", var.sample_api_profile))
+    error_message = "sample_api_profile is empty or a demo folder name (lowercase letters, digits and hyphens), e.g. austin-tech-bank."
+  }
+}
+
 variable "sample_api_key_enabled" {
   description = "true (with sample_api_enabled): the sample API needs a key, to show key authorization. Its value (SAMPLE_API_KEY) goes in with infra/scripts/secrets.sh SAMPLE_API_KEY, and is typed into the Key field when connecting."
   type        = bool
