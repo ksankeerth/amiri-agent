@@ -88,7 +88,7 @@ export function Approval({ m, status, busy, onApprove, onSubmit, onAskChanges, o
       <Button variant="primary" size="sm" locked={locked} disabled={busy || !!full} aria-describedby={full ? whyId : undefined} onClick={onApprove}>Approve</Button>
       <Button size="sm" locked={locked} disabled={busy} onClick={onAskChanges}>Request changes</Button>
     </>;
-  } else if (p?.status === "draft") {
+  } else if (p?.status === "draft" && m.live_version != null) {  // a change to a monitor that has run: the version that runs keeps running
     title = `Version ${p.version} is a draft · version ${m.live_version} keeps running`;
     body = <>Submit it when it is ready. The running version isn't touched until a Risk Manager approves the new one.</>;
     acts = <>

@@ -238,7 +238,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
           <Button locked={locked} onClick={onDraft}>Draft from your profile</Button>
         </div>
         <p className="v2-mn-sentence v2-mn-sentence--new">Say in plain words what to watch for. It runs once a Risk Manager approves it.</p>
-        <MonitorForm m={null} profile={profile} status={status} onSave={saveForm} busy={saving} />
+        <MonitorForm m={null} profile={profile} status={status} onSave={saveForm} busy={saving} onCancel={() => nav("/monitors")} cancelLabel="Discard" />
       </article>
     );
   }
@@ -261,6 +261,8 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
   const who = conflict?.fresh ? conflict.fresh.versions[conflict.fresh.versions.length - 1] : null;
   const sentBack = (() => { const l = m.versions[m.versions.length - 1]; return l?.status === "draft" && l.note && l.submitted_at ? l.note : null; })();
 
+  // a draft nobody has sent for approval yet is discarded, not retired (the server sets it aside the same way)
+  const unsent = m.status === "draft" && !m.versions.some(v => v.submitted_at);
   const actions = retired ? null : editMode ? null : (
     <>
       <Button locked={locked} disabled={running || !connected} busy={running} aria-describedby={!connected ? "mn-offline" : undefined} onClick={checkNow}
@@ -268,9 +270,9 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
         {test ? "Run a test" : "Run a check now"}</Button>
       {m.status === "paused" && <Button locked={locked} disabled={busy || !!full} onClick={() => act("resume")}>Resume</Button>}
       <Button locked={locked} onClick={openEdit}>Edit</Button>
-      <MoreMenu label={m.status === "live" ? "More: pause or retire" : "More: retire"} items={[
+      <MoreMenu label={m.status === "live" ? "More: pause or retire" : unsent ? "More: discard" : "More: retire"} items={[
         ...(m.status === "live" ? [{ label: "Pause", locked, onSelect: () => act("pause") }] : []),
-        { label: "Retire this monitor", locked, danger: true, onSelect: () => setRetiring(true) },
+        { label: unsent ? "Discard this draft" : "Retire this monitor", locked, danger: true, onSelect: () => setRetiring(true) },
       ]} />
     </>);
 
@@ -315,10 +317,12 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
           <Field req label="Your note"><Textarea rows={4} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="Add Qatar to the places, and drop the second line" /></Field>
         </Dialog>)}
       {retiring && (
-        <Dialog tone="danger" title={`Retire ${m.name}?`} onClose={() => setRetiring(false)}
+        <Dialog tone="danger" title={unsent ? `Discard the draft ${m.name}?` : `Retire ${m.name}?`} onClose={() => setRetiring(false)}
           actions={<><Button onClick={() => setRetiring(false)}>Cancel</Button>
-            <Button variant="primary" locked={locked} disabled={busy} onClick={async () => { setRetiring(false); await act("retire"); }}>Retire</Button></>}>
-          <p className="v2-mn-dlg__p">It stops being checked and moves to Retired on the list. Its findings stay where they are. This can't be undone.</p>
+            <Button variant="primary" locked={locked} disabled={busy} onClick={async () => { setRetiring(false); await act("retire"); }}>{unsent ? "Discard" : "Retire"}</Button></>}>
+          <p className="v2-mn-dlg__p">{unsent
+            ? "It was never sent for approval and never checked the news. It moves to Retired on the list. This can't be undone."
+            : "It stops being checked and moves to Retired on the list. Its findings stay where they are. This can't be undone."}</p>
         </Dialog>)}
     </article>
   );

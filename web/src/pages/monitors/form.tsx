@@ -11,6 +11,7 @@ import { monitorsOf, parseJson } from "../../components/fillJson";
 import { FLOW_WORDS } from "../../components/setupFlow";
 import { useDemoLock } from "../../components/lock";
 import { Button } from "../../components/v2/Button";
+import { Dialog } from "../../components/v2/Dialog";
 import { Checkbox } from "../../components/v2/Choice";
 import { Field, FieldReset, Input, Select, Textarea } from "../../components/v2/Field";
 import { FileDrop } from "../../components/v2/FilePicker";
@@ -195,10 +196,12 @@ export interface FormProps {
   /** Save (and submit): the pane makes the calls. `false` leaves the form open with the person's text kept. Field errors come back as `FormErrors`. */
   onSave: (spec: MonitorSpec, note: string, submit: boolean, opened: { latest_version: number; updated_at: string } | null) => Promise<FormErrors | null>;
   onCancel?: () => void;
+  /** The word on the way out: "Discard" for a new monitor, "Cancel" (the default) while editing one. */
+  cancelLabel?: string;
   /** Said under the buttons while a save is on. */
   busy: boolean;
 }
-export function MonitorForm({ m, profile, status, onSave, onCancel, busy }: FormProps) {
+export function MonitorForm({ m, profile, status, onSave, onCancel, cancelLabel = "Cancel", busy }: FormProps) {
   const locked = useDemoLock();
   const [s, setS] = useState<MonitorSpec>(() => structuredClone(m?.spec ?? blank()));
   const [tell, setTell] = useState(() => (m?.spec.public.tell_me_if ?? []).join("\n"));
@@ -208,6 +211,10 @@ export function MonitorForm({ m, profile, status, onSave, onCancel, busy }: Form
   const [err, setErr] = useState<FormErrors>({ fields: {}, general: [] });
   const [moreOpen, setMoreOpen] = useState(false);
   const opened = useRef(m ? { latest_version: m.latest_version, updated_at: m.updated_at } : null);   // what the form was opened on (the edit conflict check)
+  // what the form started as: leaving with anything typed since asks first, so nothing is lost by a stray click
+  const start = useRef(JSON.stringify([s, tell, ignore, serious, note]));
+  const [leaving, setLeaving] = useState(false);
+  const leave = () => { if (JSON.stringify([s, tell, ignore, serious, note]) === start.current) onCancel?.(); else setLeaving(true); };
   const root = useRef<HTMLFormElement>(null);
   const drafted = new Set(m?.drafted_fields ?? []);
   const up = (f: (x: MonitorSpec) => void) => setS(x => { const y = structuredClone(x); f(y); return y; });
@@ -339,10 +346,16 @@ export function MonitorForm({ m, profile, status, onSave, onCancel, busy }: Form
         <JsonFill onFill={fillFrom} />
       </fieldset>
       <div className="v2-mn-savebar">
-        {onCancel && <Button variant="quiet" onClick={onCancel}>Cancel</Button>}
+        {onCancel && <Button variant="quiet" onClick={leave}>{cancelLabel}</Button>}
         <Button locked={locked} disabled={busy} onClick={() => save(false)}>{live ? "Save as the next version" : "Save draft"}</Button>
         <Button variant="primary" locked={locked} disabled={busy} busy={busy} busyLabel="Saving…" onClick={() => save(true)}>Save and submit for approval</Button>
       </div>
+      {leaving && (
+        <Dialog tone="danger" title={m ? "Discard your changes?" : "Discard this monitor?"} onClose={() => setLeaving(false)}
+          actions={<><Button onClick={() => setLeaving(false)}>Keep editing</Button>
+            <Button variant="primary" onClick={() => { setLeaving(false); onCancel?.(); }}>Discard</Button></>}>
+          <p className="v2-mn-dlg__p">{m ? "What you changed here isn't saved. The monitor stays as it was." : "Nothing has been saved yet, so what you wrote here goes."}</p>
+        </Dialog>)}
     </form>
   );
 }
