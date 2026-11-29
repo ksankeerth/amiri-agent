@@ -87,3 +87,33 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .v2-sched__line { animation: none; } .v2-sched__pill { transition: none; } }
+
+/* ---------- the schedules in the sidebar, under the Live pill (StatusSchedules) */
+.v2-ssched { margin-top: var(--v2-sp-4); }
+.v2-ssched__sum {
+  display: flex; align-items: center; gap: var(--v2-sp-6); width: 100%; min-height: 30px; padding: var(--v2-sp-4) var(--v2-sp-10);
+  border: 0; border-radius: var(--v2-r-ctl); background: transparent; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--v2-fs-cap); line-height: 1.4; color: var(--v2-muted);
+  transition: background-color var(--v2-dur-fast) var(--v2-ease), color var(--v2-dur-fast) var(--v2-ease);
+}
+.v2-ssched__sum:hover { background: var(--v2-hover); color: var(--v2-text-2); }
+.v2-ssched__sum:focus-visible { outline: 2px solid var(--v2-focus); outline-offset: 1px; }
+.v2-ssched__t { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.v2-ssched__lead { color: var(--v2-text-2); font-weight: var(--v2-fw-semibold); }
+.v2-ssched__sum svg { flex: none; width: 14px; height: 14px; transition: transform var(--v2-dur-fast) var(--v2-ease); }
+.v2-ssched.is-open .v2-ssched__sum svg { transform: rotate(90deg); }
+.v2-ssched__list { list-style: none; margin: var(--v2-sp-2) 0 0; padding: 0; }
+.v2 .v2-ssched__list a {
+  display: grid; grid-template-columns: 16px 1fr; column-gap: var(--v2-sp-8); row-gap: 1px;
+  padding: var(--v2-sp-6) var(--v2-sp-10); border-radius: var(--v2-r-ctl);
+  font-size: var(--v2-fs-cap); line-height: 1.4; color: var(--v2-text-2); text-decoration: none;
+}
+.v2 .v2-ssched__list a:hover { background: var(--v2-hover); color: var(--v2-text); text-decoration: none; }
+.v2-ssched__list svg { grid-row: 1; width: 14px; height: 14px; align-self: center; color: var(--v2-text-2); }
+.v2-ssched__list b { grid-row: 1; color: var(--v2-text); font-weight: var(--v2-fw-semibold); }
+.v2-ssched__list span { grid-column: 2; color: var(--v2-muted); font-variant-numeric: tabular-nums; }
+.v2 .v2-ssched__list a:hover span { color: var(--v2-text-2); }
+.v2-ssched__list em { font-style: normal; font-weight: var(--v2-fw-semibold); }
+.v2-ssched__list em.is-warn { color: var(--v2-unusual); }
+.v2-ssched__list em.is-wait { color: var(--v2-brand); }
+@media (prefers-reduced-motion: reduce) { .v2-ssched__sum, .v2-ssched__sum svg { transition: none; } }

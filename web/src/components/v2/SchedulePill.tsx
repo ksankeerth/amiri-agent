@@ -155,3 +155,41 @@ export function SchedulePill({ ov, now, phone }: { ov: Overview | null; now: Dat
     </div>
   );
 }
+
+/** The schedules in the sidebar, under the Live pill: one quiet line saying what runs next ("Next · Radar 22:44 ·
+ *  Monitors soon"), which opens the three schedules as rows. It sits with the Live pill because both answer "is it
+ *  working, and when does it run next?", so the top bar stays free and nothing covers the page. */
+export function StatusSchedules({ ov, now }: { ov: Overview | null; now: Date }) {
+  const mon = useMonitorsStatus();
+  const KEY = "amiri.v2.schedules";
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(KEY) === "open"; } catch { return false; } });
+  const toggle = () => setOpen(o => { try { localStorage.setItem(KEY, o ? "closed" : "open"); } catch { /* private window */ } return !o; });
+  if (!ov || ov.first_run) return null;
+
+  const c = ov.counts, r = ov.radar;
+  const moved = (ov.markets ?? []).filter(m => m.state === "moved");
+  const stale = (ov.markets ?? []).filter(m => m.state === "stale");
+  const pricesNote = moved.length > 0 ? `${shortName(moved[0])}${moved.length > 1 ? ` +${moved.length - 1}` : ""} unusual`
+    : stale.length > 0 ? `${stale.length} late` : null;
+  // the one that runs first (a schedule that's behind runs "soon", so it comes first); the rest are in the list
+  const runs: [string, string | null | undefined][] = [["Radar", r.next_run_at], ["Monitors", mon?.next_check_at]];
+  const next = runs.filter((x): x is [string, string] => !!x[1]).sort((a, b) => a[1].localeCompare(b[1]))[0];
+
+  return (
+    <div className={`v2-ssched${open ? " is-open" : ""}`}>
+      <button type="button" className="v2-ssched__sum" aria-expanded={open} aria-controls="v2-ssched-list" onClick={toggle}>
+        <span className="v2-ssched__t">{next ? <><span className="v2-ssched__lead">Next run</span> · {next[0]} {due(next[1], now)}</> : "Schedules"}</span>
+        <Icon name="chevron" />
+      </button>
+      <ul id="v2-ssched-list" className="v2-ssched__list" hidden={!open}>
+        <li><Link to="/monitors"><Icon name="monitor" /><b>Monitors</b>
+          <span>{c.monitors_live} live{mon?.next_check_at ? ` · next ${due(mon.next_check_at, now)}` : ""}
+            {c.monitors_waiting_approval > 0 && <em className="is-wait"> · {plural(c.monitors_waiting_approval, "approval")}</em>}</span></Link></li>
+        <li><Link to="/radar"><Icon name="radar" /><b>Radar</b>
+          <span>{r.last_run_at ? `read ${ago(r.last_run_at, now)}` : "not run yet"}{r.next_run_at ? ` · next ${due(r.next_run_at, now)}` : ""}</span></Link></li>
+        <li><Link to="/series"><Icon name="series" /><b>Prices</b>
+          <span>{c.series_watched} watched{pricesNote && <em className="is-warn"> · {pricesNote}</em>}</span></Link></li>
+      </ul>
+    </div>
+  );
+}
