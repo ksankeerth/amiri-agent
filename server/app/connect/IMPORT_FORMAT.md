@@ -9,6 +9,10 @@ Get a valid file from **Data connections › Download an example file** (`GET /a
 sample bank, or the sample insurer for an insurer, shaped by your profile. Import it with
 `POST /api/v1/data-connection:import` (the file as the JSON body; `?file_name=` names it on the page).
 
+A file is one of two sources: the other is the institution's own reference API at an address, and the live sample API
+that demonstrates it ([`API_SOURCE.md`](API_SOURCE.md)). One is active at a time; importing a file replaces an address
+(and its key), and needs **Check** and **Approve** again.
+
 ```json
 {
   "format": "amiri-institution-data/1",
