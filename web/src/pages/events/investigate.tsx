@@ -8,7 +8,8 @@ import { useRefusalToast, useToast } from "../../components/ui";
 import { Button } from "../../components/v2/Button";
 import { plural } from "../../format";
 import { themeLabel } from "../../plain";
-import { finishedText, pollRun } from "./poll";
+import { pollRun } from "./poll";
+import { watchRun } from "../../components/v2/RunWatcher";
 
 /** A theme tag in words ("Oil prices up"): Radar uses it too. */
 export const themeText = (t: Theme) => themeLabel(t);
@@ -38,8 +39,9 @@ export function InvestigateNowButton({ ids, onDone, small }: { ids?: string[]; o
       onDone();
       const running = out.items.filter(r => r.status === "running");
       if (!running.length) return;
+      watchRun({ kind: "investigation", run_ids: running.map(r => r.run_id) });   // says what came back, on any page
       const runs = new Map(running.map(r => [r.run_id, r]));
-      const end = await pollRun({
+      await pollRun({
         wait: ms => new Promise(r => setTimeout(r, ms)),
         cancelled: () => !alive.current,
         stillRunning: async () => {
@@ -49,9 +51,7 @@ export function InvestigateNowButton({ ids, onDone, small }: { ids?: string[]; o
         },
       });
       if (!alive.current) return;
-      const found = [...runs.values()].reduce((n, r) => n + (r.status === "running" ? 0 : r.events ?? 0), 0);
-      const words = finishedText(end, found);
-      if (words) toast(words);
+      // the toast is the run watcher's (it says what came back, on any page)
       onDone();
     } catch (e) { refuse(e); }
     finally { if (alive.current) setBusy(false); }

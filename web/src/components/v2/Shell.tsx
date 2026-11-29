@@ -16,7 +16,8 @@ import { isDown, useNow, useRole } from "../ui";
 import { BusyLine } from "./BusyLine";
 import { GoTo } from "./GoTo";
 import { LivePill, liveState } from "./LivePill";
-import { SchedulePill } from "./SchedulePill";
+import { SchedulePill, StatusSchedules } from "./SchedulePill";
+import { RunningLine, RunWatcher } from "./RunWatcher";
 import { EXIT_MS, prefersReducedMotion } from "./motion";
 import { GROUPS, navFor, pageOf } from "./nav";
 import { foundState, getDrawnPath, subscribeDrawnPath } from "./routeMotion";
@@ -264,6 +265,8 @@ export function Shell({ inst, children }: { inst: Installation; children: ReactN
             </Link>
             <div className="v2-status">
               <LivePill live={live} />
+              <RunningLine />
+              <StatusSchedules ov={ov} now={now} />
               {locked && <>
                 <p className="v2-demo" title={LOCK_TIP} aria-describedby="v2-demo-why">Demo · read-only</p>
                 <span id="v2-demo-why" className="v2-sr">{LOCK_TIP}</span>
@@ -315,7 +318,8 @@ export function Shell({ inst, children }: { inst: Installation; children: ReactN
                   ))}
                 </ol>
               </nav>
-              {phone ? <span className="v2-top__mid" aria-hidden="true" /> : <SchedulePill ov={ov} now={now} />}
+              {/* the schedules live in the sidebar, under the Live pill (StatusSchedules); on a phone they stay in the phone bar */}
+              <span className="v2-top__mid" aria-hidden="true" />
               <div className="v2-top__end">
                 {goBtn(topGo)}
                 <span className="v2-clock">{clock}</span>
@@ -324,6 +328,7 @@ export function Shell({ inst, children }: { inst: Installation; children: ReactN
             </header>
             <BusyLine />
             <main className="v2-main" id="main" tabIndex={-1}>{children}</main>
+            <RunWatcher />
             <div className="v2-foot" id="v2-foot" />
           </div>
 

@@ -33,8 +33,9 @@ import { landed } from "../findings/words";
 import { pollRun, POLL_EVERY_MS, POLL_FOR_MS } from "../events/poll";
 import { Approval, Checks, Details, Examples, PaneTop, Question, Reaches, Versions } from "./pane";
 import { errorsOf, exposureOptions, MonitorForm } from "./form";
+import { watchRun } from "../../components/v2/RunWatcher";
 import {
-  awaitingApproval, changedSince, changesText, checkDoneText, DONE_WORDS, findingsByCheck, investigatedText, refusalTitle, slotsWords, waitingOn,
+  awaitingApproval, changedSince, changesText, DONE_WORDS, findingsByCheck, refusalTitle, slotsWords, waitingOn,
   type FormErrors,
 } from "./words";
 
@@ -114,30 +115,26 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
     todo.forEach(x => inflight.current.add(x));
     setWatching(inflight.current.size);
     const open = new Set(todo);
-    let linked = 0;
     pollRun({
       wait: sleep, cancelled: () => !alive.current, every: POLL_EVERY_MS, forAtMost: POLL_FOR_MS,
       stillRunning: async () => {
         const rows = await Promise.all([...open].map(x => investigationApi.finding(x).catch(() => null)));   // a failed ask is asked again
-        for (const f of rows) if (f && landed(f.status)) { open.delete(f.finding_id); if (f.status === "linked") linked++; }
+        for (const f of rows) if (f && landed(f.status)) open.delete(f.finding_id);
         return open.size > 0;
       },
-    }).then(async end => {
+    }).then(async () => {
       todo.forEach(x => inflight.current.delete(x));
       if (!alive.current) return;
       setWatching(inflight.current.size);
-      await load();
-      const words = investigatedText(end, linked);
-      if (words) toast(words);
+      await load();   // the toast is the run watcher's (it follows these findings on any page)
     });
-  }, [load, toast]);
+  }, [load]);
 
   const checkEnded = useCallback(async (r: CheckRow, test: boolean) => {
-    toast(checkDoneText(r, test));
-    onChanged();   // the list's "fired 2 h ago"
+    onChanged();   // the toast is the run watcher's   // the list's "fired 2 h ago"
     const d = await load();
     if (d && !test && r.status !== "failed") watchFindings(waitingOn(d.findings, r.run_id));
-  }, [load, onChanged, toast, watchFindings]);
+  }, [load, onChanged, watchFindings]);
 
   const checkNow = async () => {
     if (!m) return;
@@ -145,6 +142,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
     setStarting(true);
     try {
       const first = await monitorsApi.runNow(m.monitor_id);
+      watchRun({ kind: "monitor", run_id: first.run_id, monitor_id: m.monitor_id, label: m.name, test });   // says what came back, on any page
       if (first.status !== "running") { await checkEnded(first, test); return; }
       load();
       setRunWait(first.run_id);
@@ -155,7 +153,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
       });
       if (!alive.current) return;
       setRunWait(null);
-      if (end === "timeout") { toast("Still working; it will appear here."); load(); return; }
+      if (end === "timeout") { load(); return; }   // the run watcher keeps asking, and says when it ends
       await checkEnded(last, test);
     } catch (e) {
       refuse(e, refusalTitle((e as ApiError | undefined)?.code));
@@ -238,7 +236,7 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
           <Button locked={locked} onClick={onDraft}>Draft from your profile</Button>
         </div>
         <p className="v2-mn-sentence v2-mn-sentence--new">Say in plain words what to watch for. It runs once a Risk Manager approves it.</p>
-        <MonitorForm m={null} profile={profile} status={status} onSave={saveForm} busy={saving} />
+        <MonitorForm m={null} profile={profile} status={status} onSave={saveForm} busy={saving} onCancel={() => nav("/monitors")} cancelLabel="Discard" />
       </article>
     );
   }
@@ -261,6 +259,8 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
   const who = conflict?.fresh ? conflict.fresh.versions[conflict.fresh.versions.length - 1] : null;
   const sentBack = (() => { const l = m.versions[m.versions.length - 1]; return l?.status === "draft" && l.note && l.submitted_at ? l.note : null; })();
 
+  // a draft nobody has sent for approval yet is discarded, not retired (the server sets it aside the same way)
+  const unsent = m.status === "draft" && !m.versions.some(v => v.submitted_at);
   const actions = retired ? null : editMode ? null : (
     <>
       <Button locked={locked} disabled={running || !connected} busy={running} aria-describedby={!connected ? "mn-offline" : undefined} onClick={checkNow}
@@ -268,9 +268,9 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
         {test ? "Run a test" : "Run a check now"}</Button>
       {m.status === "paused" && <Button locked={locked} disabled={busy || !!full} onClick={() => act("resume")}>Resume</Button>}
       <Button locked={locked} onClick={openEdit}>Edit</Button>
-      <MoreMenu label={m.status === "live" ? "More: pause or retire" : "More: retire"} items={[
+      <MoreMenu label={m.status === "live" ? "More: pause or retire" : unsent ? "More: discard" : "More: retire"} items={[
         ...(m.status === "live" ? [{ label: "Pause", locked, onSelect: () => act("pause") }] : []),
-        { label: "Retire this monitor", locked, danger: true, onSelect: () => setRetiring(true) },
+        { label: unsent ? "Discard this draft" : "Retire this monitor", locked, danger: true, onSelect: () => setRetiring(true) },
       ]} />
     </>);
 
@@ -315,10 +315,12 @@ export function MonitorPane({ id, status, profile, eventTitles, askEventTitles, 
           <Field req label="Your note"><Textarea rows={4} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="Add Qatar to the places, and drop the second line" /></Field>
         </Dialog>)}
       {retiring && (
-        <Dialog tone="danger" title={`Retire ${m.name}?`} onClose={() => setRetiring(false)}
+        <Dialog tone="danger" title={unsent ? `Discard the draft ${m.name}?` : `Retire ${m.name}?`} onClose={() => setRetiring(false)}
           actions={<><Button onClick={() => setRetiring(false)}>Cancel</Button>
-            <Button variant="primary" locked={locked} disabled={busy} onClick={async () => { setRetiring(false); await act("retire"); }}>Retire</Button></>}>
-          <p className="v2-mn-dlg__p">It stops being checked and moves to Retired on the list. Its findings stay where they are. This can't be undone.</p>
+            <Button variant="primary" locked={locked} disabled={busy} onClick={async () => { setRetiring(false); await act("retire"); }}>{unsent ? "Discard" : "Retire"}</Button></>}>
+          <p className="v2-mn-dlg__p">{unsent
+            ? "It was never sent for approval and never checked the news. It moves to Retired on the list. This can't be undone."
+            : "It stops being checked and moves to Retired on the list. Its findings stay where they are. This can't be undone."}</p>
         </Dialog>)}
     </article>
   );

@@ -26,12 +26,33 @@
 .v2-ov-main { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: var(--v2-sp-36); }
 .v2-ov-side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: var(--v2-sp-32); }
 
+/* ---------- the side column: what needs you and prices sit on their own surface (white on the page's warm grey, a
+   hairline, rounded corners) so they read as their own column, apart from the open events, which stay on the page.
+   Flat on purpose: no shadow, so they sit at the same depth as everything else on the page. */
+.v2-ov-side { --v2-ov-pad: var(--v2-sp-20); gap: var(--v2-sp-20); }
+@media (min-width: 1400px) { .v2-ov-side { flex-basis: 340px; } }  /* wide: a little more room, so titles wrap less */
+.v2-ov-side > section {
+  padding: var(--v2-sp-18) var(--v2-ov-pad) var(--v2-sp-8); border: 1px solid var(--v2-line); border-radius: var(--v2-r-panel);
+  background: var(--v2-surface);
+}
+/* rows run to the surface's edges, so their dividers and hover fills span it */
+.v2 .v2-ov-side .v2-ov-need, .v2-ov-side .v2-ov-needmore, .v2-ov-side .v2-ov-pricesfoot {
+  margin-inline: calc(-1 * var(--v2-ov-pad)); padding-inline: var(--v2-ov-pad);
+}
+.v2-ov-side .v2-ov-prices__t { --v2-row-px: var(--v2-ov-pad); margin-inline: calc(-1 * var(--v2-ov-pad)); }
+/* side by side, the surface rises by its top padding, so "Needs you" lines up with "Open events" */
+@media (min-width: 1240px) { .v2-ov-side { margin-top: calc(-1 * var(--v2-sp-14)); } }
+/* in the narrower column the prices header's caption drops to its own line whole, never one word per line */
+.v2-ov-side .v2-ov-prices .v2-sechead { flex-wrap: wrap; row-gap: var(--v2-sp-2); }
+.v2-ov-side .v2-ov-prices .v2-sechead .v2-meta { white-space: nowrap; }
+
 /* ---------- open events: a real button per event, the first one open */
 .v2-ov-evlist { border-bottom: 1px solid var(--v2-line); }
 .v2-ov-ev { border-top: 1px solid var(--v2-line); }
 .v2-ov-ev__head { display: flex; align-items: center; gap: var(--v2-sp-14); width: 100%; padding: var(--v2-sp-16) var(--v2-sp-4); border: 0; border-radius: var(--v2-r-sm); background: none; text-align: left; color: var(--v2-text); }
 .v2 .v2-ov-ev__head:hover { background: var(--v2-hover); }
 .v2-ov-ev__head > * { min-width: 0; }
+.v2-ov-ev__head > .v2-pill { flex: none; }  /* the tone word keeps its width; it never runs into the effects count */
 .v2-ov-ev__title { flex: 1 1 auto; overflow-wrap: anywhere; }
 .v2-ov-ev__n { flex: none; width: 92px; font-size: var(--v2-fs-meta); color: var(--v2-text-2); }
 .v2-ov-ev__where { flex: none; width: 110px; font-size: var(--v2-fs-meta); color: var(--v2-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

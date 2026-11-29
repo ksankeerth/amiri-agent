@@ -31,12 +31,13 @@ import { ago, plural, placeName as codeName } from "../../format";
 import { eventTitle } from "../../plain";
 import { landed } from "../findings/words";
 import { pollRun, POLL_EVERY_MS, POLL_FOR_MS } from "../events/poll";
+import { watchRun } from "../../components/v2/RunWatcher";
 import {
   Budget, EarlierReads, Funnel, HowItWorks, Investigating, RadarSkeleton, ReadingNow, Story, StoryList, Watches, type Scope,
 } from "./parts";
 import {
-  cantCheck, emptyCopy, funnelOf, funnelRun, investigatedText, ledeText, leftToday, listFor, moreWord, neighbour, parseTab, pickStory, placesOf,
-  refusalTitle, runDoneText, shownRows, TABS, tabCounts, toWatch, type Where,
+  cantCheck, emptyCopy, funnelOf, funnelRun, ledeText, leftToday, listFor, moreWord, neighbour, parseTab, pickStory, placesOf,
+  refusalTitle, shownRows, TABS, tabCounts, toWatch, type Where,
 } from "./storyWords";
 import { budgetResetsAt, dayWord, nextWord, zoneName } from "./words";
 import "../../styles/v2/radar.css";
@@ -143,23 +144,20 @@ export function RadarPage() {
     todo.forEach(id => inflight.current.add(id));
     setWatching(new Set(inflight.current));
     const open = new Set(todo);
-    let linked = 0;
     pollRun({
       wait: sleep, cancelled: () => !alive.current, every: POLL_EVERY_MS, forAtMost: POLL_FOR_MS,
       stillRunning: async () => {
         const rows = await Promise.all([...open].map(id => investigationApi.finding(id).catch(() => null)));  // a failed ask is asked again
-        for (const f of rows) if (f && landed(f.status)) { open.delete(f.finding_id); if (f.status === "linked") linked++; }
+        for (const f of rows) if (f && landed(f.status)) open.delete(f.finding_id);
         return open.size > 0;
       },
-    }).then(async end => {
+    }).then(async () => {
       todo.forEach(id => inflight.current.delete(id));
       if (!alive.current) return;
       setWatching(new Set(inflight.current));
-      await load();
-      const words = investigatedText(end, linked);
-      if (words) toast(words);
+      await load();   // the toast is the run watcher's (it follows these findings on any page)
     });
-  }, [load, toast]);
+  }, [load]);
 
   /** Ask about a run this viewer started until it isn't `running`; then say what it found and ask about the stories it sent. */
   const waitForRun = useCallback(async (first: RadarRun) => {
@@ -171,18 +169,18 @@ export function RadarPage() {
     });
     if (!alive.current) return;
     setRunWait(null);
-    if (end === "timeout") { toast("Still working; it will appear here."); load(); return; }
-    toast(runDoneText(last));
+    if (end === "timeout") { load(); return; }   // the run watcher keeps asking, and says when it ends
     const ss = await load();
     if (ss && last.status !== "failed") watchFindings(toWatch(ss, last.created_at));
-  }, [load, toast, watchFindings]);
+  }, [load, watchFindings]);
 
   const checkNow = async () => {
     setStarting(true);
     try {
       const r = await radarApi.run();
+      watchRun({ kind: "radar", run_id: r.run_id });   // says what came back, on any page
       if (r.status === "running") { load(); await waitForRun(r); }
-      else { toast(runDoneText(r)); const ss = await load(); if (ss && r.status !== "failed") watchFindings(toWatch(ss, r.created_at)); }
+      else { const ss = await load(); if (ss && r.status !== "failed") watchFindings(toWatch(ss, r.created_at)); }
     } catch (e) {
       refuse(e, refusalTitle((e as ApiError | undefined)?.code));
       load();  // the refusal says the numbers moved (budget, limit, a read already running): show them
@@ -245,7 +243,10 @@ export function RadarPage() {
         if (phone) { focusNext.current = "list"; pushed.current = 0; setParams({ story: null }); }
         else { focusNext.current = next ? "story" : "list"; setParams({ story: next?.story_id ?? null }); }
       }
-      if (what === "investigate") { toast("Sent for investigation."); if (done.finding_id) watchFindings([done.finding_id]); }
+      if (what === "investigate") {
+        toast("Sent for investigation.");
+        if (done.finding_id) { watchFindings([done.finding_id]); watchRun({ kind: "findings", finding_ids: [done.finding_id], label: "The story", to: "/radar" }); }
+      }
       else if (what === "dismiss") toast("Dismissed. It's under Dismissed if you want it back.", { label: "Undo", title: "Brings it back to held back", onClick: () => undo(done) });
       else toast("Restored. It's back in held back.");
     } catch (e) {
