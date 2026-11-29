@@ -1,11 +1,11 @@
-"""The Platform Admin's data connection: import the institution's data (a JSON file), download an example file,
-Check, the reports, Approve, and the validation switch."""
+"""The Platform Admin's data connection: import the institution's data (a JSON file) or connect its API at an
+address, download an example file, Check, the reports, Approve, and the validation switch."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import demo_lock
 from app.connect.service import DataConnection, max_bytes, too_large
@@ -19,14 +19,36 @@ def svc(request: Request) -> DataConnection:
     return request.app.state.data_connection
 
 
+class ConnectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["url"]
+    base_url: Annotated[str, Field(max_length=500, description="The API's base, ending with /metrics/v1")]
+    openapi_url: Annotated[str, Field(max_length=500)] | None = Field(
+        None, description="Its OpenAPI document; default: the base without /metrics/v1, then /openapi.json")
+    auth_header: Annotated[str, Field(max_length=80)] | None = Field(
+        None, description="The header the key goes in (e.g. Authorization). With no auth_value, the stored key is kept "
+        "if the header and the server are the same; left out, no key is sent")
+    auth_value: Annotated[str, Field(max_length=4000)] | None = Field(
+        None, description="The key, as the header's whole value (e.g. Bearer …). Write only: stored encrypted, never "
+        "returned")
+
+
 class ValidationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
 
 
-@router.get("/data-connection", summary="The institution's imported data, its approval and the latest check")
+@router.get("/data-connection", summary="The institution's data source (an imported file or an API address), its "
+            "approval and the latest check")
 async def get_connection(request: Request):
     return await svc(request).view()
+
+
+@router.put("/data-connection", summary="Connect the institution's API at an address (it replaces the source before "
+            "and needs checking and approving again)")
+async def put_connection(request: Request, body: ConnectionIn, actor: Actor = None):
+    demo_lock.guard()
+    return await svc(request).put(body.model_dump(), who(actor, None)[0])
 
 
 @router.post("/data-connection:import", summary="Import the institution's data (amiri-institution-data/1 JSON as the "
