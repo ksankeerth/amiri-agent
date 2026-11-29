@@ -127,6 +127,7 @@ test("the banner says whether the institution serves the figures and whether che
   assert.equal(off.pill, "Connected · checks off");
   assert.match(off.text, /approve a ready connection first/);
   assert.equal(connectionLine({ ...base, configured: false }).pill, "Not connected");
+  assert.equal(connectionLine({ ...base, source: "api" }).text, "Austin Tech Bank serves these figures (its API, 11 of 12 products), so AMIRI Agent checks its expectations against them.");
   assert.match(connectionLine({ ...base, name: null, source: null, coverage: null }).text, /^The institution serves these figures, so/);
 });
 

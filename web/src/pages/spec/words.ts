@@ -216,13 +216,13 @@ export function searchMetrics(cats: SpecCategory[], q: string): { c: SpecCategor
 // ---- the banner: does the institution serve these figures, and are the checks on?
 export interface ConnectionFacts {
   configured: boolean; validationOn: boolean; approved: boolean; name: string | null;
-  source: "bank" | "insurer" | "file" | null; coverage: { some: number; total: number } | null;
+  source: "bank" | "insurer" | "file" | "api" | null; coverage: { some: number; total: number } | null;
 }
 export interface ConnectionLine { tone: "good" | "neutral"; pill: string; text: string }
 export function connectionLine(f: ConnectionFacts): ConnectionLine {
   const who = f.name ?? "The institution";
   if (!f.configured) return { tone: "neutral", pill: "Not connected", text: `${who} hasn't shared its own figures yet, so AMIRI Agent has nothing of its own to check its expectations against.` };
-  const from = f.source === "bank" ? "sample bank" : f.source === "insurer" ? "sample insurer" : f.source === "file" ? "a file" : null;
+  const from = f.source === "bank" ? "sample bank" : f.source === "insurer" ? "sample insurer" : f.source === "file" ? "a file" : f.source === "api" ? "its API" : null;
   const cover = f.coverage ? `${f.coverage.some} of ${f.coverage.total} product${f.coverage.total === 1 ? "" : "s"}` : null;
   const bits = [from, cover].filter(Boolean).join(", ");
   const serves = `${who} serves these figures${bits ? ` (${bits})` : ""}`;

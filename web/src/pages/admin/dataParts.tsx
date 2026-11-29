@@ -1,15 +1,19 @@
 // The left side of the Data connection page: the five-step strip, the source cards, the sample's conditions, and the
 // file import (choose, look at it, confirm). The check's result is in ResultPanel.tsx.
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { connectApi, type Connection } from "../../api/connect";
 import { useRefusalToast, useToast } from "../../components/ui";
 import { Button } from "../../components/v2/Button";
 import { RadioGroup, Switch } from "../../components/v2/Choice";
+import { Field, Input } from "../../components/v2/Field";
 import { FileDrop } from "../../components/v2/FilePicker";
 import { Pill } from "../../components/v2/Pill";
 import { plural } from "../../format";
-import { CONDITIONS_SHOWN, conditionsFor, moreConditions, moreLine, sampleOff, scenarioParam, SOURCES, startWords, type Kind, type SourceId, type StripStep } from "./dataWords";
+import {
+  addressHint, apiRefusal, CONDITIONS_SHOWN, conditionsFor, moreConditions, moreLine, resetWords, sampleOff, scenarioParam, SOURCES, sourceTitle, startWords,
+  type ApiRefusal, type Kind, type SourceId, type StripStep,
+} from "./dataWords";
 import { bulkWords, coverWords, dateWords, fileProblem, peekImport, rangeWords, sizeWords, uploadWords, type Peek, type UploadProblem } from "./importWords";
 
 // ---------------------------------------------------------------- the five steps
@@ -34,7 +38,7 @@ export function SourceCards({ choice, kind, onPick }: { choice: SourceId | null;
     <section>
       <h2 id={head} className="v2-ad-h2">1 · Source</h2>
       <RadioGroup variant="cards" legend="Source" legendHidden value={choice} onChange={onPick}
-        options={SOURCES.map(s => ({ value: s.id, label: s.title, description: s.line, disabled: !!sampleOff(s.id, kind), why: sampleOff(s.id, kind) ?? undefined }))} />
+        options={SOURCES.map(s => ({ value: s.id, label: sourceTitle(s, kind), description: s.line, disabled: !!sampleOff(s.id, kind), why: sampleOff(s.id, kind) ?? undefined }))} />
     </section>
   );
 }
@@ -100,7 +104,7 @@ export function UseSample({ kind, on, conn, locked, onImported }: { kind: Kind; 
       </div>
       <p id="ad-use-note" className="v2-ad-fine" role={busy ? "status" : undefined}>
         {busy === "get" ? "Preparing the sample: about 15 MB, a few seconds…" : busy === "send" ? "Sending it and checking every row…"
-          : conn.configured ? "Replaces the data now loaded. You check and approve again." : "Nothing is changed until you press the button."}</p>
+          : resetWords(conn.source === "url" ? "api" : conn.configured ? "imported" : null, "imported") ?? "Nothing is changed until you press the button."}</p>
     </div>
   );
 }
@@ -174,12 +178,87 @@ export function FileImport({ conn, locked, onImported }: { conn: Connection; loc
             <dt>As of</dt><dd>{dateWords(p.as_of)}</dd>
             {p.about && <><dt>About</dt><dd>{p.about}</dd></>}
           </dl>
-          <p className="v2-ad-fine">The server checks every row when you import. {conn.configured ? "This replaces the data now loaded; you check and approve again." : "Nothing is saved unless all of it is valid."}</p>
+          <p className="v2-ad-fine">The server checks every row when you import. {resetWords(conn.source === "url" ? "api" : conn.configured ? "imported" : null, "imported") ?? "Nothing is saved unless all of it is valid."}</p>
           <div className="v2-ad-drop__row">
             <Button variant="primary" locked={locked} disabled={sending} busy={sending} busyLabel="Importing…" onClick={send}>Import this file</Button>
             <Button variant="quiet" disabled={sending} onClick={() => { setPicked(null); setProblem(null); }}>Choose another file</Button>
           </div>
         </div>)}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- Your bank's API
+/** The institution's own Metrics Spec API at an address: the address, its OpenAPI document, and a key. Save connects it (the
+ *  source before goes, with its approval); Check, Approve and Use it come next, as for a file. The server's own refusal is shown
+ *  by the field it names. The key is write only: it is never shown again, so an empty key field with the same header keeps it.
+ *  Mount it with `key={conn.version}`: a saved connection starts the fields again from what the server now holds. */
+export function ApiForm({ conn, kind, locked, onSaved }: { conn: Connection; kind: Kind; locked: boolean; onSaved: (c: Connection) => void }) {
+  const toast = useToast(), refuse = useRefusalToast();
+  const isApi = conn.source === "url";
+  const [base, setBase] = useState(isApi ? conn.base_url ?? "" : "");
+  const [openapi, setOpenapi] = useState(isApi ? conn.openapi_url ?? "" : "");
+  const [header, setHeader] = useState(isApi ? conn.auth_header ?? "" : "");
+  const [secret, setSecret] = useState("");
+  const [refusal, setRefusal] = useState<ApiRefusal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const errId = useId();
+  const keys = conn.auth_allowed !== false;
+  const keptKey = isApi && !!conn.auth_set && header.trim().toLowerCase() === (conn.auth_header ?? "").toLowerCase();
+  const shape = addressHint(base, !!conn.local_allowed);
+  const reset = resetWords(isApi ? "api" : conn.configured ? "imported" : null, "api");
+  const what = kind === "bank" ? "bank" : "insurer";
+  const at = (f: ApiRefusal["field"]) => (refusal?.field === f ? refusal.message : undefined);
+  const edit = (f: (v: string) => void) => (e: { target: { value: string } }) => { f(e.target.value); setRefusal(null); };
+
+  const save = async () => {
+    if (locked || busy || !base.trim()) return;
+    setBusy(true); setRefusal(null);
+    try {
+      const c = await connectApi.save({
+        source: "url", base_url: base.trim(),
+        ...(openapi.trim() ? { openapi_url: openapi.trim() } : {}),
+        ...(keys && header.trim() ? { auth_header: header.trim() } : {}),
+        ...(keys && secret ? { auth_value: secret } : {}),
+      });
+      setSecret(""); onSaved(c); toast("Saved the address: check it next.");
+    } catch (e) {
+      if (e instanceof ApiError && ["unsafe_url", "validation_error", "auth_off"].includes(e.problem.code)) setRefusal(apiRefusal(e.problem));
+      else refuse(e, "Couldn't save the address");
+    } finally { setBusy(false); }
+  };
+  const submit = (e: FormEvent) => { e.preventDefault(); save(); };
+  const general = refusal && !refusal.field ? refusal.message : null;
+
+  return (
+    <form className="v2-ad-api" onSubmit={submit} noValidate aria-label={`Your ${what}'s API`}>
+      <Field label="Address" req error={at("base_url")}
+        hint={(at("base_url") ? null : shape) ?? <>Where its Metrics Spec API starts, ending <span className="v2-mono">/metrics/v1</span>.</>}>
+        <Input mono type="url" name="base_url" value={base} onChange={edit(setBase)} locked={locked} placeholder="https://data.bank.example/metrics/v1"
+          autoComplete="off" spellCheck={false} />
+      </Field>
+      <Field label="OpenAPI URL" optional hint="Where its OpenAPI document is. Left out, it is read from beside the address." error={at("openapi_url")}>
+        <Input mono type="url" name="openapi_url" value={openapi} onChange={edit(setOpenapi)} locked={locked} placeholder="https://data.bank.example/openapi.json"
+          autoComplete="off" spellCheck={false} />
+      </Field>
+      {keys ? <>
+        <Field label="Key header" optional hint="The header the key goes in." error={at("auth_header")}>
+          <Input mono name="auth_header" value={header} onChange={edit(setHeader)} locked={locked} placeholder="Authorization" autoComplete="off" spellCheck={false} />
+        </Field>
+        <Field label="Key" optional error={at("auth_value")}
+          hint={keptKey ? "A key is stored. Leave this empty to keep it; clear the header above to send no key." : "Stored encrypted, never shown again."}>
+          <Input type="password" name="auth_value" value={secret} onChange={edit(setSecret)} locked={locked} autoComplete="new-password"
+            placeholder={keptKey ? "Key stored: type a new one to replace it" : "Bearer …"} />
+        </Field>
+      </> : <p className="v2-ad-fine v2-ad-api__note" role="note"><b>Prototype: no authorization.</b> This server connects without a key (DATA_SECRET_KEY isn't set), so no key can be stored: use only a test API with no real data.</p>}
+      {conn.local_allowed && <p className="v2-ad-fine">Local testing: this server can call http://localhost</p>}
+      {general && <div id={errId} className="v2-ad-err" role="alert"><p><span aria-hidden="true">◆ </span><b>{general}</b></p></div>}
+      <div className="v2-ad-use">
+        <div className="v2-ad-use__row">
+          <Button variant="primary" type="submit" locked={locked} disabled={!base.trim() || busy} busy={busy} busyLabel="Saving…">{isApi ? "Save the address" : "Connect this API"}</Button>
+        </div>
+        <p className="v2-ad-fine">{reset ?? "Nothing is called until you press Check. Then you approve it."}</p>
+      </div>
+    </form>
   );
 }
