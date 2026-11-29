@@ -1,5 +1,7 @@
-/* AMIRI Agent UI v2: the Latest line (components/v2/TickerFeed.tsx), a still bar pinned under the Overview's main area.
-   Items sit side by side; one that doesn't fit wraps to a hidden second row, so it is left out whole, never cut. */
+/* AMIRI Agent UI v2: the Latest line (components/v2/TickerFeed.tsx), a bar pinned under the Overview's main area.
+   Still when its items fit. When they don't, it drifts slowly (is-moving), the edges fading, and stops on hover or
+   focus; with reduced motion it stays still (is-still) and an item that doesn't fit wraps to a hidden second row, so it
+   is left out whole, never cut. */
 .v2-foot { flex: none; }
 .v2-foot:empty { display: none; }
 .v2-feed {
@@ -8,12 +10,22 @@
   border-top: 1px solid var(--v2-line); background: var(--v2-surface);
 }
 .v2-feed__badge { flex: none; font-size: var(--v2-fs-meta); font-weight: var(--v2-fw-semibold); color: var(--v2-text); }
-.v2-feed__view {
-  flex: 1; min-width: 0; height: 32px; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center;
-  column-gap: var(--v2-sp-6); margin: 0; padding: 0; list-style: none;
+.v2-feed__view { flex: 1; min-width: 0; height: 32px; overflow: hidden; }
+.v2-feed__group { display: flex; align-items: center; column-gap: var(--v2-sp-6); margin: 0; padding: 0; list-style: none; }
+.v2-feed__group > li { display: flex; align-items: center; height: 32px; min-width: 0; max-width: 100%; }
+.v2-feed__group > li::before { content: ""; flex: none; width: 1px; height: 14px; margin-right: var(--v2-sp-6); background: var(--v2-line); }
+.is-still .v2-feed__group { flex-wrap: wrap; }
+.is-still .v2-feed__group > li:first-child::before { display: none; }
+/* moving: a divider before every item (so the two copies join without a seam), the edges fading instead of cutting */
+.is-moving {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
 }
-.v2-feed__view > li { display: flex; align-items: center; height: 32px; min-width: 0; max-width: 100%; }
-.v2-feed__view > li + li::before { content: ""; flex: none; width: 1px; height: 14px; margin-right: var(--v2-sp-6); background: var(--v2-line); }
+.is-moving .v2-feed__track { display: flex; width: max-content; animation: v2-feed-drift var(--v2-feed-dur, 120s) linear 4s infinite; }
+.is-moving .v2-feed__group { flex: none; flex-wrap: nowrap; padding-right: var(--v2-sp-6); }
+.is-moving .v2-feed__group > li { max-width: none; }
+.is-moving:hover .v2-feed__track, .is-moving:focus-within .v2-feed__track { animation-play-state: paused; }
+@keyframes v2-feed-drift { to { transform: translateX(-50%); } }
 .v2 .v2-feed__item {
   display: inline-flex; align-items: center; gap: var(--v2-sp-8); min-width: 0; height: 32px; padding: 0 var(--v2-sp-8);
   border-radius: var(--v2-r-ctl); font-size: var(--v2-fs-meta); color: var(--v2-text-2); text-decoration: none; white-space: nowrap;
@@ -34,4 +46,4 @@
   .v2-feed { padding: 0 var(--v2-sp-16); gap: var(--v2-sp-10); }
   .v2-feed__txt { max-width: 200px; }
 }
-@media (prefers-reduced-motion: reduce) { .v2 .v2-feed__item { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .v2 .v2-feed__item { transition: none; } .v2-feed__track { animation: none !important; } }
