@@ -1,12 +1,16 @@
 """InstitutionData: reads a Metrics Spec reference API. Used by the connector and the validator, over an
-in-process transport to the institution's imported data (imported.py).
+in-process transport to the institution's imported data (imported.py), or over the network to the institution's own
+API (an address checked by address.py, through its SafeTransport).
 
 Every call is recorded (method, path, query, status, time, size), with a limit on calls and on answer
-size."""
+size. The API's key goes in `secret_headers`: sent only to the base address's own origin (never to an OpenAPI
+document elsewhere) and never recorded."""
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -48,6 +52,7 @@ class InstitutionData:
     transport: httpx.AsyncBaseTransport | None = None
     calls: list[Call] = field(default_factory=list)
     max_calls: int | None = None
+    secret_headers: dict[str, str] = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         self.base_url = self.base_url.rstrip("/")
@@ -69,11 +74,15 @@ class InstitutionData:
         if len(self.calls) >= self.max_calls:
             raise OutOfCalls(f"stopped after {self.max_calls} calls (DATA_CONNECTION_MAX_CALLS)")
         url = absolute or f"{self.base_url}{path}"
+        if self.secret_headers and _origin(url) == _origin(self.base_url):
+            headers = {**(headers or {}), **self.secret_headers}
         params = {k: v for k, v in (params or {}).items() if v is not None}
         limit = settings.integer("DATA_CONNECTION_MAX_BYTES")
+        # the whole answer, not just each read: a server trickling bytes doesn't hold a check open
+        deadline = 2 * settings.number("DATA_CONNECTION_TIMEOUT_SECONDS")
         started = time.monotonic()
         try:
-            async with self._client.stream("GET", url, params=params, headers=headers) as r:
+            async with asyncio.timeout(deadline), self._client.stream("GET", url, params=params, headers=headers) as r:
                 chunks, size, cut = [], 0, False
                 async for chunk in r.aiter_bytes():
                     size += len(chunk)
@@ -82,9 +91,12 @@ class InstitutionData:
                         break
                     chunks.append(chunk)
                 raw = b"".join(chunks)
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, TimeoutError) as e:
             ms = int((time.monotonic() - started) * 1000)
-            msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            if isinstance(e, TimeoutError):
+                msg = f"TimeoutError: no whole answer within {deadline:g} s"
+            else:
+                msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             self.calls.append(Call("GET", absolute or path, params, None, ms, 0, error=msg))
             return Answer(None, None, "", {}, error=msg)
         ms = int((time.monotonic() - started) * 1000)
@@ -116,6 +128,11 @@ class InstitutionData:
 
     async def calendar(self, **params: Any) -> Answer:
         return await self.get("/calendar", params)
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    p = urlsplit(url)
+    return p.scheme, (p.hostname or "").lower(), p.port or (443 if p.scheme == "https" else 80)
 
 
 def _flatten(params: dict[str, Any]) -> dict[str, Any]:

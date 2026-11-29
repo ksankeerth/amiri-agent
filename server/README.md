@@ -82,8 +82,12 @@ answers, the server migrates and wakes without a restart.
 
 ## The institution's data
 
-Verification reads the institution's own figures from one imported JSON file, never from an address or a key:
-`POST /api/v1/data-connection:import` with the file as the JSON body (`?file_name=` for the page), at most
+Verification reads the institution's own figures from one source at a time: an imported JSON file, or the
+institution's own Metrics Spec reference API at an address. Either way the connector's **Check**, **Approve**, the
+validation switch and the validator read it through the same client; changing the source needs Check and Approve
+again.
+
+**A file.** `POST /api/v1/data-connection:import` with the file as the JSON body (`?file_name=` for the page), at most
 `DATA_IMPORT_MAX_MB` (25 MB), refused under `DEMO_LOCK`. The format, `amiri-institution-data/1`, is a snapshot of what
 a Metrics Spec reference API would answer: [`app/connect/IMPORT_FORMAT.md`](app/connect/IMPORT_FORMAT.md). It is
 checked strictly on upload (each problem says where and what), stored in `ops.imported_data` and
@@ -91,6 +95,19 @@ checked strictly on upload (each problem says where and what), stored in `ops.im
 file replaces the old one and needs **Check** and **Approve** again. `GET /api/v1/data-connection:example` hands out
 a valid file: the sample bank (or insurer) from `app/mockinst/`, shaped by the profile, with the demo's effect
 planted (`?scenario=none` for none).
+
+**An address.** `PUT /api/v1/data-connection` with `{"source": "url", "base_url": "https://…/metrics/v1",
+"openapi_url"?, "auth_header"?, "auth_value"?}`, refused under `DEMO_LOCK`. The address must be https and public:
+private, loopback, link-local and metadata addresses are refused when it is saved, before each check and on every
+connection (against DNS rebinding); `DATA_CONNECTION_ALLOW_LOCAL=true` lets a local test server on this machine in
+(development only). A key needs `DATA_SECRET_KEY` (32+ characters): it is stored encrypted, sent only to that server,
+and never returned (`auth_set` and `auth_header` say it is there). Details: [`app/connect/API_SOURCE.md`](app/connect/API_SOURCE.md).
+
+**The live sample API.** `uv run amiri sample-api --port 8240` serves the sample bank and insurer as reference APIs,
+generated up to today, at `http://localhost:8240/{bank,insurer}/metrics/v1` (and `/{kind}/openapi.json`): its own
+small service, not part of this server (same image, another command). `SAMPLE_API_PROFILE` / `--profile` shapes it,
+`SAMPLE_API_SCENARIO` / `--scenario` (empty: the demo's effect; `none`) plants what it shows, and `SAMPLE_API_KEY`
+makes it ask for a key. Connect it with `DATA_CONNECTION_ALLOW_LOCAL=true` and Check: **Ready**.
 
 ## Prototype limits (shown in the UI through `GET /api/v1/series:status`)
 

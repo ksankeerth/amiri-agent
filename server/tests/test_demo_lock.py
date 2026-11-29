@@ -63,6 +63,7 @@ async def test_every_edit_delete_and_reset_is_refused(client, env):
         ("DELETE", "/api/v1/series/usd_lkr", None),
         # the data connection
         ("POST", "/api/v1/data-connection:import", {"format": "amiri-institution-data/1"}),
+        ("PUT", "/api/v1/data-connection", {"source": "url", "base_url": "https://data.bank.example/metrics/v1"}),
         ("POST", "/api/v1/data-connection:approve", None),
         ("PUT", "/api/v1/validation", {"enabled": True}),
         # Scenario Studio: edit and delete

@@ -1,10 +1,12 @@
 // Platform Admin: Data connection (board 11, states: board 16 section I, board 13 sections 2, 3 and 5). Where AMIRI Agent reads
-// the institution's own figures: a sample (the bank, or the insurer for an insurer) or one JSON file in the Metrics Spec
-// format (decision D1: there is no API address). Five steps: Source, Conditions, Check, Approve, Use it.
+// the institution's own figures: a sample (the bank, or the insurer for an insurer), one JSON file in the Metrics Spec
+// format, or the institution's own API at an address. Five steps: Source, Conditions, Check, Approve, Use it.
 //
-// The server holds one set of imported data. A sample is the example file (GET data-connection:example, with the chosen
-// conditions) sent to the same import as a file of your own. The demo lock greys out what writes: importing (sample or
-// file), Approve and the checks switch. Check stays open.
+// The server holds one source at a time. A sample is the example file (GET data-connection:example, with the chosen
+// conditions) sent to the same import as a file of your own; an address is saved with PUT data-connection. Changing the
+// source withdraws the approval (the server does it; the page says so). The demo lock greys out what writes: importing
+// (sample or file), saving the address, Disconnect, Approve and the checks switch. Check stays open. Disconnect removes
+// whatever is connected (DELETE data-connection) and the page is back to "no data connected".
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInstallation } from "../../App";
 import { connectApi, type Connection, type Report } from "../../api/connect";
@@ -17,8 +19,8 @@ import { useCrumbs } from "../../components/v2/Shell";
 import { Skeleton } from "../../components/v2/Skeleton";
 import { StaleBanner } from "../../components/v2/StaleBanner";
 import { person, when } from "../../format";
-import { Conditions, FileImport, SourceCards, Steps, UseSample } from "./dataParts";
-import { defaultOn, plantedIds, stepStrip, sourceOf, type Kind, type SourceId } from "./dataWords";
+import { ApiForm, Conditions, Disconnect, FileImport, SourceCards, Steps, UseSample } from "./dataParts";
+import { defaultOn, hostOf, plantedIds, stepStrip, sourceOfConnection, type Kind, type SourceId } from "./dataWords";
 import { ResultPanel } from "./ResultPanel";
 import "../../styles/v2/admin.css";
 
@@ -71,7 +73,7 @@ export function DataConnectionsPage() {
   useEffect(() => {
     if (!conn || started.current) return;
     started.current = true;
-    const src = sourceOf(conn.imported);
+    const src = sourceOfConnection(conn);
     if (src) setChoice(src);
     const planted = plantedIds(conn.imported?.about, kind);
     setOn(planted ?? defaultOn(kind));
@@ -106,9 +108,9 @@ export function DataConnectionsPage() {
   if (!conn) return <div className="v2-ad"><header className="v2-ad-head"><h1 className="v2-ad-h1">Data connection</h1></header><Skeleton rows={6} label="Loading the data connection" /></div>;
 
   const latest = conn.latest_check;
-  const src = sourceOf(conn.imported);
+  const src = sourceOfConnection(conn);
   const steps = stepStrip({
-    source: src, fileName: conn.imported?.file_name ?? null, configured: conn.configured,
+    source: src, fileName: conn.imported?.file_name ?? null, host: hostOf(conn.base_url), configured: conn.configured,
     conditionsOn: src === "bank" || src === "insurer" ? (plantedIds(conn.imported?.about, kind)?.length ?? null) : null,
     check: latest ? { status: latest.status, current: !!latest.current } : null,
     approved: conn.approved ? { by: person(conn.approved.by), when: when(conn.approved.at) } : null,
@@ -121,16 +123,18 @@ export function DataConnectionsPage() {
   return (
     <div className="v2-ad">
       {Head}
-      <div role="note" className="v2-ad-proto"><b>Prototype:</b> use a sample institution, or a file with made-up figures and no real data.</div>
+      <div role="note" className="v2-ad-proto"><b>Prototype:</b> use a sample institution, or a file or a test API with made-up figures and no real data.</div>
       {error != null && <StaleBanner loadedAt={loadedAt} onRetry={load} />}
       <Steps steps={steps} />
       <div className="v2-ad-cols">
         <div className="v2-ad-side">
           <SourceCards choice={choice} kind={kind} onPick={setChoice} />
           {choice === "file" && <FileImport conn={conn} locked={locked} onImported={imported} />}
+          {choice === "api" && <ApiForm key={`${conn.source ?? "none"}-${conn.version ?? 0}`} conn={conn} kind={kind} locked={locked} onSaved={imported} />}
           {sample ? <Conditions kind={kind} on={on} onToggle={toggle}><UseSample kind={kind} on={on} conn={conn} locked={locked} onImported={imported} /></Conditions>
             : <section><div className="v2-ad-h2row"><h2 className="v2-ad-h2">2 · Conditions</h2><span className="v2-ad-opt">optional</span></div>
-              <p className="v2-ad-fine">{choice === "file" ? "A file brings its own figures, so there is nothing to set here." : "Conditions are for the samples: pick one above to choose what its data shows."}</p></section>}
+              <p className="v2-ad-fine">{choice === "file" ? "A file brings its own figures, so there is nothing to set here." : choice === "api" ? "Your API brings its own figures, so there is nothing to set here." : "Conditions are for the samples: pick one above to choose what its data shows."}</p></section>}
+          <Disconnect conn={conn} locked={locked} onDone={c => { setChoice(null); imported(c); }} />
         </div>
         <ResultPanel conn={conn} report={report} history={history} current={current} names={names} checking={checking} locked={locked}
           onCheck={run} onApprove={approve} onValidation={validation} onPick={pick} />

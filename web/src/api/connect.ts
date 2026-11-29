@@ -13,8 +13,19 @@ export interface CheckSummary {
 export interface Imported {
   file_name: string | null; bytes: number; as_of: string; about: string | null; summary: ImportSummary; at: string; by: string | null;
 }
+/** What `PUT data-connection` takes: the institution's API at an address. The key is write only: the server never returns it. */
+export interface ApiAddress {
+  source: "url"; base_url: string; openapi_url?: string; auth_header?: string; auth_value?: string;
+}
 export interface Connection {
-  configured: boolean; source?: "imported"; imported?: Imported;
+  configured: boolean; source?: "imported" | "url" | null; version?: number;
+  imported?: Imported | null;
+  /** The address source: where the API is, its OpenAPI document, and the header its key goes in (the key itself is never sent back). */
+  base_url?: string | null; openapi_url?: string | null; auth_header?: string | null; auth_set?: boolean;
+  /** Keys can be stored on this server (DATA_SECRET_KEY is set); false: the prototype, an address with no authorization. */
+  auth_allowed?: boolean;
+  /** This server may call http://localhost (DATA_CONNECTION_ALLOW_LOCAL: local testing only). */
+  local_allowed?: boolean;
   approved: { check_id: string; at: string; by: string } | null;
   validation_enabled: boolean; validation_allowed: boolean; latest_check: CheckSummary | null;
   max_import_mb: number; updated_at?: string; updated_by?: string;
@@ -45,6 +56,11 @@ const C = "/api/v1/data-connection";
 
 export const connectApi = {
   get: () => api<Connection>(C),
+  /** Connect the API at an address: it replaces the source before, so it is checked and approved again. */
+  save: (a: ApiAddress) => api<Connection>(C, { method: "PUT", json: a }),
+  /** Disconnect whatever is connected: the file's figures, or the API's address and key, are deleted; the approval and
+   *  the checks switch go. */
+  disconnect: () => api<Connection>(C, { method: "DELETE" }),
   /** The file as it is, as the body: the server checks it, and nothing is stored unless all of it is valid. */
   importFile: (file: Blob, name: string) => api<Connection>(`${C}:import?file_name=${encodeURIComponent(name)}`,
     { method: "POST", body: file, headers: { "content-type": "application/json" } }),

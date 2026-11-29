@@ -6,7 +6,9 @@
 #     infra/scripts/secrets.sh --all            # every secret, again
 #
 # DATABASE_URL: makes (or resets) the database user `amiri` with a new random password.
-# SESSION_SECRET: generated.
+# SESSION_SECRET and DATA_SECRET_KEY: generated. DATA_SECRET_KEY encrypts the key of an institution's data API
+# (Data connections); replacing it makes a stored key unreadable (the page then asks for the key again).
+# SAMPLE_API_KEY: only when the live sample API asks for a key (sample_api_key_enabled in terraform.tfvars).
 # The others are prompted for, without echo. Old versions are destroyed (the free tier has 6 active versions).
 # A running service reads a new value when it next starts: deploy.sh, or wait for it to scale to zero.
 source "$(dirname "$0")/common.sh"
@@ -14,7 +16,9 @@ need gcloud "https://cloud.google.com/sdk/docs/install"
 need openssl "for random values"
 
 PROJECT="$(tfvar project_id)"
-ALL=(DATABASE_URL SESSION_SECRET RECAPTCHA_SECRET TWELVEDATA_API_KEY)
+ALL=(DATABASE_URL SESSION_SECRET RECAPTCHA_SECRET TWELVEDATA_API_KEY DATA_SECRET_KEY)
+# the sample API's key has a secret only once sample_api_key_enabled is applied
+if gcloud secrets describe SAMPLE_API_KEY --project "$PROJECT" >/dev/null 2>&1; then ALL+=(SAMPLE_API_KEY); fi
 
 has_value() { [ -n "$(gcloud secrets versions list "$1" --project "$PROJECT" --filter=state=ENABLED --limit=1 --format='value(name)' 2>/dev/null)" ]; }
 
@@ -50,6 +54,10 @@ set_one() {
       put DATABASE_URL "postgresql://amiri:${pw}@/amiri?host=/cloudsql/${conn}" ;;
     SESSION_SECRET)
       put SESSION_SECRET "$(openssl rand -base64 48 | tr -d '\n')" ;;
+    DATA_SECRET_KEY)
+      put DATA_SECRET_KEY "$(openssl rand -base64 48 | tr -d '\n')" ;;
+    SAMPLE_API_KEY)
+      ask "SAMPLE_API_KEY (the key the live sample API will ask for; you type it in the Key field)" && put SAMPLE_API_KEY "$REPLY" ;;
     RECAPTCHA_SECRET)
       echo "  The reCAPTCHA v2 checkbox key for $(out server_hostname): https://www.google.com/recaptcha/admin"
       ask "RECAPTCHA_SECRET (the key's secret key)" && put RECAPTCHA_SECRET "$REPLY" ;;

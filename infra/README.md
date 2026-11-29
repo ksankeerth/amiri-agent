@@ -69,6 +69,7 @@ infra/scripts/deploy.sh          # the services and the tick
 | Change a setting | edit `terraform.tfvars` (`server_env = { … }` for any server setting), then `deploy.sh` |
 | **Lock the app for a live demo** (editing, deleting and the reset are greyed out; alerts and Scenario Studio still work) | `demo_lock = true` in `terraform.tfvars`, then `deploy.sh`; `false` to edit again |
 | Replace a secret | `infra/scripts/secrets.sh RECAPTCHA_SECRET`, then `deploy.sh` (a running service reads secrets when it starts) |
+| **Show "Your bank's API" end to end** (a live sample API in the cloud) | `sample_api_enabled = true` in `terraform.tfvars`, then `deploy.sh` (see "The institution's data API" below) |
 | Run the tick now | `gcloud scheduler jobs run amiri-tick --location <region>` |
 | Logs | §3: what went wrong recently, one request, one run |
 | See what Terraform would change | `terraform -chdir=infra/terraform plan` |
@@ -83,9 +84,40 @@ infra/scripts/deploy.sh          # the services and the tick
 - **Gemini** is charged per call, from the agents' work: monitor checks, investigations, setup-agent turns.
 - **Cloud Build** has 2,500 free build-minutes a month.
 - **Artifact Registry** keeps the last three images of each service (the free tier is 0.5 GB; beyond it, cents).
-- **Secret Manager:** the five secrets fit its free tier, because `secrets.sh` destroys replaced versions.
+- **Secret Manager:** the six secrets fit its free tier, because `secrets.sh` destroys replaced versions.
 - **reCAPTCHA:** 10,000 checks a month are free; `LOGIN_CHECKS_PER_DAY` (1,000) caps a day, so a flood of bots can't use them all.
 - **The budget alert** emails the billing account's admins at 50%, 90% and 100% of `budget_amount`.
+- **The live sample API** (if on) is one more Cloud Run service that scales to zero; it has no database.
+
+### The institution's data API (Data connections)
+
+Platform Admin › Data connections can read the institution's figures from **its own Metrics Spec API at an address**
+("Your bank's API"), besides a sample or a file. Two things in the cloud setup belong to it:
+
+- **`DATA_SECRET_KEY`** is a Secret Manager secret the server reads as an environment variable (like the others).
+  `secrets.sh` generates it. It encrypts the key (such as `Authorization: Bearer …`) that a person types in; the key is
+  never shown again. Replace it and every stored key becomes unreadable (the page then asks for the key again).
+  Without a value the server doesn't start, so run `secrets.sh` before the first `deploy.sh` of this version.
+- **`DATA_CONNECTION_ALLOW_LOCAL` is never set in the cloud.** Without it the server calls `https://` addresses only,
+  and only public ones (no private, loopback, link-local or metadata addresses; checked again on every connection).
+  It is for a developer's machine (`http://localhost`). Don't put it in `server_env`.
+
+**The live sample API (optional).** `sample_api_enabled = true` adds a second public Cloud Run service,
+`amiri-sample-api`: the server's own image started as `amiri sample-api --host 0.0.0.0 --port 8080`, serving the sample
+bank and insurer as a Metrics Spec API with figures generated up to today (no database; the figures are made up).
+After `deploy.sh`, `terraform -chdir=infra/terraform output sample_api_url` is its address; on Data connections choose
+**Your bank's API** and enter `<that address>/bank/metrics/v1` (`/insurer/metrics/v1` for an insurer), then Check, Approve
+and switch checks on. It is `https` and public, so the server accepts it.
+
+| Variable | |
+|---|---|
+| `sample_api_enabled` | `false` (default): no second service. `true`: the service above |
+| `sample_api_scenario` | what it plants: empty for the demo's own effect (the bank: remittances fall; the insurer: floods), `none` for clean data, or condition ids (`app/mockinst/conditions.py`), comma-separated |
+| `sample_api_profile` | whose figures it serves: empty for the bundled demo of each kind (the bank: Serendib Commercial Bank), or a demo folder with a `profile.json`, e.g. `austin-tech-bank` (its products, so a check finds what the story needs) |
+| `sample_api_key_enabled` | `true`: it asks for a key, to show key authorization. Needs the `SAMPLE_API_KEY` secret: `terraform apply` makes it (`deploy.sh` base first), `secrets.sh SAMPLE_API_KEY` fills it, then `deploy.sh` again. Type the same key into **Key** (header `Authorization`; `Bearer <key>` or the bare key) |
+
+Turn it off again with `sample_api_enabled = false` and `deploy.sh`; a connection that points at it then fails its next
+check at *reach*.
 
 ## 3. Finding a problem
 

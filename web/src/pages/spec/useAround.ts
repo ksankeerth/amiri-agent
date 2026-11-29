@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useInstallation } from "../../App";
 import { connectApi } from "../../api/connect";
 import { inst } from "../../api/institutions";
-import { coverageCounts, sourceOf } from "../admin/dataWords";
+import { coverageCounts, sourceOfConnection } from "../admin/dataWords";
 import { connectionLine, productCounts, type ConnectionLine } from "./words";
 
 export interface Mine {
@@ -56,7 +56,7 @@ export function useConnection(): ConnectionLine | null {
         } catch { /* the banner is still true without the product count */ }
       }
       if (live) setLine(connectionLine({ configured: c.configured, validationOn: c.validation_enabled, approved: !!c.approved, name,
-        source: sourceOf(c.imported), coverage }));
+        source: sourceOfConnection(c), coverage }));
     })().catch(() => { if (live) setLine(null); });
     return () => { live = false; };
   }, [name]);

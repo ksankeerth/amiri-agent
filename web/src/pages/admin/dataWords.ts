@@ -1,20 +1,24 @@
-// Words and small decisions for the Data connection page: the three sources, the sample's conditions, the five-step
-// strip, and the check's result in a person's words. Plain logic, tested by dataWords.test.ts.
+// Words and small decisions for the Data connection page: the four sources, the sample's conditions, the five-step
+// strip, the API address, and the check's result in a person's words. Plain logic, tested by dataWords.test.ts.
+import type { Problem } from "../../api/client";
 import type { CheckState, CheckStatus, ConformanceCheck, CoverageProduct } from "../../api/connect";
 
 export type Kind = "bank" | "insurer";
-export type SourceId = "bank" | "insurer" | "file";
+export type SourceId = "bank" | "insurer" | "file" | "api";
 
-/** The cards of step 1 (decision D1: two samples and a file; nothing else). */
+/** The cards of step 1: two samples, a file, and the institution's own API at an address. */
 export const SOURCES: { id: SourceId; title: string; line: string }[] = [
   { id: "bank", title: "The sample bank", line: "Shaped by your profile: made-up figures for your products" },
   { id: "insurer", title: "The sample insurer", line: "A bundled insurer: made-up figures for an insurer" },
   { id: "file", title: "Import a JSON file", line: "Your institution's own figures, as a file in the Metrics Spec format" },
+  { id: "api", title: "Your bank's API", line: "Your institution's own Metrics Spec API, read live at its address" },
 ];
+/** The card's title: "Your bank's API" says "insurer's" for an insurer. */
+export const sourceTitle = (s: (typeof SOURCES)[number], kind: Kind) => (s.id === "api" && kind === "insurer" ? "Your insurer's API" : s.title);
 
 /** What the server can serve as a sample: the installation's own kind only. Why the other card is off. */
 export function sampleOff(id: SourceId, kind: Kind): string | null {
-  if (id === "file" || id === kind) return null;
+  if (id === "file" || id === "api" || id === kind) return null;
   return id === "insurer" ? "Only for an insurer: this institution is a bank." : "Only for a bank: this institution is an insurer.";
 }
 
@@ -72,11 +76,92 @@ export function plantedIds(about: string | null | undefined, kind: Kind): string
   const tail = about.slice(at);
   return conditionsFor(kind).filter(c => tail.includes(`${c.label} (from `)).map(c => c.id);
 }
-export const sourceName = (s: SourceId | null) => (s === "bank" ? "Sample bank" : s === "insurer" ? "Sample insurer" : s === "file" ? "JSON file" : "Not chosen yet");
+/** The source the connection reads from now: an address is "api", else what the imported file says it is. */
+export function sourceOfConnection(c: { source?: "imported" | "url" | null; imported?: { about: string | null } | null }): SourceId | null {
+  return c.source === "url" ? "api" : sourceOf(c.imported);
+}
+export const sourceName = (s: SourceId | null) => (s === "bank" ? "Sample bank" : s === "insurer" ? "Sample insurer" : s === "file" ? "JSON file" : s === "api" ? "Your API" : "Not chosen yet");
+
+// ---------------------------------------------------------------- the API address
+/** Why an address can't work, in words, before it is sent (the server decides in the end: this is the same shape rule, early).
+ *  null: nothing to say, or it looks right. `localOk`: the server allows http://localhost (local testing). */
+export function addressHint(raw: string, localOk: boolean): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  const example = "e.g. https://data.bank.example/metrics/v1";
+  let u: URL;
+  try { u = new URL(v); } catch { return `That doesn't look like an address: start with https:// (${example}).`; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return `Use https:// (${example}).`;
+  const local = localOk && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol === "http:" && !local) return `Use https://: plain http isn't accepted${localOk ? " (http://localhost works here, for local testing)" : ""}.`;
+  if (u.username || u.password) return "Leave the user name and password out of the address: the key has its own field.";
+  if (u.search || u.hash) return "Leave the ? part and anything after # out of the address.";
+  if (!/\/metrics\/v1$/.test(u.pathname.replace(/\/+$/, ""))) return `The address ends with /metrics/v1 (${example}).`;
+  return null;
+}
+
+export type ApiField = "base_url" | "openapi_url" | "auth_header" | "auth_value";
+export interface ApiRefusal { field: ApiField | null; message: string }
+/** A refused save: the server's own detail, and which field it names (errors[0].field); null field: it isn't about one field. */
+export function apiRefusal(p: Pick<Problem, "detail" | "errors">): ApiRefusal {
+  const f = p.errors?.[0]?.field;
+  return { field: f === "base_url" || f === "openapi_url" || f === "auth_header" || f === "auth_value" ? f : null, message: p.detail };
+}
+
+/** "key stored (Authorization)" or "no key". */
+export const keyWords = (c: { auth_set?: boolean; auth_header?: string | null }) => (c.auth_set ? `key stored (${c.auth_header ?? "header"})` : "no key");
+/** The host of an address, for the strip ("data.bank.example"); null when it isn't one. */
+export function hostOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try { return new URL(url).host || null; } catch { return null; }
+}
+/** The Metrics Spec version the API serves, against the one AMIRI Agent reads. */
+export function versionWords(served: string | null | undefined, spec: string): string {
+  if (!served) return "Not read yet: check it";
+  const major = spec.split(".")[0];
+  return served.split(".")[0] === major ? `Metrics Spec ${served} · compatible with ${major}.x` : `Metrics Spec ${served} · not compatible: AMIRI Agent reads ${major}.x`;
+}
+/** Where the connection stands, in a line. */
+export function stateLine(f: { approved: { by: string; when: string } | null; check: { status: CheckStatus; current: boolean } | null }): string {
+  if (f.approved) return `Approved by ${f.approved.by}, ${f.approved.when}`;
+  if (!f.check) return "Not checked yet";
+  if (!f.check.current) return "Changed since the last check: check it again";
+  return `Checked: ${CHECK_WORDS[f.check.status].toLowerCase()}, not approved yet`;
+}
+/** What saving or importing does to what is connected now: the approval goes whenever the source is replaced. null: nothing is connected. */
+export function resetWords(current: "api" | "imported" | null, next: "api" | "imported"): string | null {
+  if (!current) return null;
+  if (current === "api" && next === "api") return "Saving replaces the address now connected, and withdraws its approval. You check and approve again.";
+  if (current === "imported" && next === "api") return "Connecting the API replaces the file now loaded, and withdraws its approval and the checks switch. You check and approve again.";
+  if (current === "api") return "Importing replaces the API connection now saved (its address and key are dropped), and withdraws its approval and the checks switch. You check and approve again.";
+  return "Replaces the data now loaded. You check and approve again.";
+}
+
+// ---------------------------------------------------------------- disconnecting
+type Connected = { configured: boolean; source?: "imported" | "url" | null; base_url?: string | null; auth_set?: boolean;
+  imported?: { about: string | null; file_name: string | null } | null };
+/** What is connected, as the Disconnect line and its question name it: the API's host, the file's name, or the sample. */
+export function connectedName(c: Connected): string | null {
+  if (!c.configured) return null;
+  const s = sourceOfConnection(c);
+  if (s === "api") return hostOf(c.base_url) ?? "your API";
+  if (s === "bank") return "the sample bank";
+  if (s === "insurer") return "the sample insurer";
+  return c.imported?.file_name ?? "your JSON file";
+}
+/** What disconnecting does, said before it is done. */
+export function disconnectWords(c: Connected): string {
+  const gone = sourceOfConnection(c) === "api"
+    ? `Its address${c.auth_set ? " and stored key are" : " is"} deleted`
+    : "Its figures are deleted from AMIRI Agent";
+  return `Checks stop using its data. ${gone}, the approval is withdrawn and the checks switch goes off. You can connect again at any time; it then needs a new check and approval.`;
+}
 
 // ---------------------------------------------------------------- the five-step strip
 export interface StepFacts {
   source: SourceId | null; fileName: string | null;
+  /** the API's host, for the Source step when the source is an address */
+  host?: string | null;
   /** conditions on in the sample just imported (from its about line) are not known; the page's own choice is shown */
   conditionsOn: number | null;
   configured: boolean;
@@ -91,8 +176,8 @@ export const CHECK_WORDS: Record<CheckStatus, string> = { ready: "Ready", ready_
 export function stepStrip(f: StepFacts): StripStep[] {
   const checked = !!f.check && f.check.current;
   const steps = [
-    { name: "Source", note: f.source === "file" && f.fileName ? f.fileName : sourceName(f.source), done: f.configured },
-    { name: "Conditions", note: f.source === "file" ? "Not used for a file" : f.conditionsOn == null ? "Optional" : f.conditionsOn ? `${f.conditionsOn} on` : "None on", done: f.configured },
+    { name: "Source", note: f.source === "file" && f.fileName ? f.fileName : f.source === "api" && f.host ? f.host : sourceName(f.source), done: f.configured },
+    { name: "Conditions", note: f.source === "file" ? "Not used for a file" : f.source === "api" ? "Not used for an API" : f.conditionsOn == null ? "Optional" : f.conditionsOn ? `${f.conditionsOn} on` : "None on", done: f.configured },
     { name: "Check", note: !f.configured ? "Not yet" : !f.check ? "Not checked yet" : checked ? CHECK_WORDS[f.check!.status] : "Out of date", done: checked },
     { name: "Approve", note: f.approved ? `Approved by ${f.approved.by}, ${f.approved.when}` : checked && f.check!.status === "not_ready" ? "Can't be approved yet" : "Not approved", done: !!f.approved },
     { name: "Use it", note: f.validationOn ? "Checks on" : f.approved ? "Checks off" : "Checks off until approved", done: f.validationOn },
@@ -164,6 +249,6 @@ export function approveWhy(f: { check: { status: CheckStatus; current: boolean }
   if (f.approved) return "Already approved.";
   if (!f.check) return "Check the data first.";
   if (!f.check.current) return "The data changed after the last check: check it again.";
-  if (f.check.status === "not_ready") return "Data that isn't ready can't be approved. Fix what the check found, import again, and check again.";
+  if (f.check.status === "not_ready") return "Data that isn't ready can't be approved. Fix what the check found, change the source, and check again.";
   return null;
 }

@@ -156,6 +156,13 @@ async def test_a_sample_or_address_connection_from_before_reads_as_not_configure
     assert not cols & {"sample", "base_url", "openapi_url", "auth_header", "auth_value"}
     with pytest.raises(Exception, match="data_connection_source_check"):
         await sql("INSERT INTO ops.data_connection (id, source) VALUES (1, 'sample')")
+    # 0027 brings the address back (tests/test_url_source.py); the schema is whole again for the tests after this one
+    await sql((migrations / "0027_data_connection_url.sql").read_text())
+    cols = {r["column_name"] for r in await sql(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'ops' AND table_name = 'data_connection'")}
+    assert cols >= {"base_url", "openapi_url", "auth_header", "auth_value"} and "sample" not in cols
+    with pytest.raises(Exception, match="data_connection_source_check"):
+        await sql("INSERT INTO ops.data_connection (id, source) VALUES (1, 'sample')")
 
 
 def test_the_format_reads_the_example_and_fills_filter_sets():

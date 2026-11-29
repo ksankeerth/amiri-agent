@@ -33,6 +33,11 @@ output "ops_service_account" {
   value       = google_service_account.sa["ops"].email
 }
 
+output "sample_api_url" {
+  description = "The live sample API's address (empty unless sample_api_enabled). Connect <url>/bank/metrics/v1 (or /insurer/metrics/v1) on Data connections."
+  value       = try(google_cloud_run_v2_service.sample_api[0].uri, "")
+}
+
 output "awake" {
   description = "Whether the database runs and the tick is scheduled."
   value       = var.awake

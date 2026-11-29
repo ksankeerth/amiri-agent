@@ -2,18 +2,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  approveWhy, checkPill, conditionsFor, conformanceLine, coverageCounts, coverageHeadline, defaultOn, metricLabel, moreConditions, moreLine,
-  plantedIds, productDetail, sampleOff, scenarioParam, SOURCES, sourceOf, stepStrip, validationWhy,
+  addressHint, apiRefusal, approveWhy, checkPill, conditionsFor, connectedName, disconnectWords, conformanceLine, coverageCounts, coverageHeadline, defaultOn, hostOf, keyWords, metricLabel,
+  moreConditions, moreLine, plantedIds, productDetail, resetWords, sampleOff, scenarioParam, SOURCES, sourceName, sourceOf, sourceOfConnection, sourceTitle,
+  stateLine, stepStrip, validationWhy, versionWords,
 } from "./dataWords.ts";
 
 const prod = (status: "full" | "partial" | "none", over = {}) => ({ profile_product_id: "p", name: "P", category: "c", catalog_product_id: status === "none" ? null : "cp",
   required: ["a", "b", "c", "d", "e", "f"], served: [], missing: [], reduced: [], extra: [], status, ...over });
 
-test("the sources are the two samples and a file, and nothing about an API address", () => {
-  assert.deepEqual(SOURCES.map(s => s.title), ["The sample bank", "The sample insurer", "Import a JSON file"]);
-  assert.ok(!SOURCES.some(s => /\b(api|url|rest)\b|open-?api/i.test(s.title + s.line)));
+test("the sources are the two samples, a file and the institution's own API", () => {
+  assert.deepEqual(SOURCES.map(s => s.title), ["The sample bank", "The sample insurer", "Import a JSON file", "Your bank's API"]);
+  assert.deepEqual(SOURCES.map(s => s.id), ["bank", "insurer", "file", "api"]);
+  assert.equal(sourceTitle(SOURCES[3], "bank"), "Your bank's API");
+  assert.equal(sourceTitle(SOURCES[3], "insurer"), "Your insurer's API");
+  assert.equal(sourceTitle(SOURCES[0], "insurer"), "The sample bank");
   assert.equal(sampleOff("bank", "bank"), null);
   assert.equal(sampleOff("file", "bank"), null);
+  assert.equal(sampleOff("api", "insurer"), null);
   assert.equal(sampleOff("insurer", "bank"), "Only for an insurer: this institution is a bank.");
   assert.equal(sampleOff("bank", "insurer"), "Only for a bank: this institution is an insurer.");
 });
@@ -106,4 +111,89 @@ test("the conditions a sample was made with, read from its about line", () => {
   assert.deepEqual(plantedIds("Synthetic data from AMIRI Agent's sample insurer, shaped by X. Planted: Remittances fall (from 2026-11-04, 6).", "insurer"), []);  // not an insurer's
   assert.equal(plantedIds("From our core system", "bank"), null);
   assert.equal(plantedIds(null, "bank"), null);
+});
+
+test("an address is the source when the connection says so, whatever file was loaded before", () => {
+  assert.equal(sourceOfConnection({ source: "url", imported: null }), "api");
+  assert.equal(sourceOfConnection({ source: "url", imported: { about: "From our core system" } }), "api");
+  assert.equal(sourceOfConnection({ source: "imported", imported: { about: "From our core system" } }), "file");
+  assert.equal(sourceOfConnection({ source: "imported", imported: { about: "Synthetic data from AMIRI Agent's sample insurer, x." } }), "insurer");
+  assert.equal(sourceOfConnection({ source: null, imported: null }), null);
+  assert.equal(sourceName("api"), "Your API");
+});
+
+test("the address hint says what is wrong with its shape, and nothing about a good one", () => {
+  const good = "https://data.bank.example/metrics/v1";
+  assert.equal(addressHint("", false), null);
+  assert.equal(addressHint("   ", false), null);
+  assert.equal(addressHint(good, false), null);
+  assert.equal(addressHint(`  ${good}/ `, false), null);  // a trailing slash and spaces are trimmed by the server too
+  assert.match(addressHint("data.bank.example/metrics/v1", false)!, /start with https/);
+  assert.match(addressHint("http://data.bank.example/metrics/v1", false)!, /plain http isn't accepted\.$/);
+  assert.match(addressHint("http://169.254.169.254/metrics/v1", true)!, /plain http isn't accepted \(http:\/\/localhost works here/);
+  assert.match(addressHint("https://data.bank.example/api", false)!, /ends with \/metrics\/v1/);
+  assert.match(addressHint("https://data.bank.example/metrics/v1?x=1", false)!, /\? part/);
+  assert.match(addressHint("https://u:p@data.bank.example/metrics/v1", false)!, /user name and password/);
+  assert.match(addressHint("ftp://data.bank.example/metrics/v1", false)!, /Use https/);
+  // local testing: http://localhost is fine only when the server says so
+  assert.equal(addressHint("http://localhost:8240/bank/metrics/v1", true), null);
+  assert.equal(addressHint("http://127.0.0.1:8240/bank/metrics/v1", true), null);
+  assert.match(addressHint("http://localhost:8240/bank/metrics/v1", false)!, /plain http/);
+});
+
+test("a refused save shows the server's words by the field it names", () => {
+  assert.deepEqual(apiRefusal({ detail: "https only", errors: [{ field: "base_url", message: "x" }] }), { field: "base_url", message: "https only" });
+  assert.equal(apiRefusal({ detail: "d", errors: [{ field: "openapi_url", message: "x" }] }).field, "openapi_url");
+  assert.equal(apiRefusal({ detail: "d", errors: [{ field: "auth_value", message: "x" }, { field: "base_url", message: "y" }] }).field, "auth_value");  // the first
+  assert.equal(apiRefusal({ detail: "d", errors: [{ field: "source", message: "x" }] }).field, null);
+  assert.deepEqual(apiRefusal({ detail: "Something else" }), { field: null, message: "Something else" });
+});
+
+test("how the connected API is described", () => {
+  assert.equal(keyWords({ auth_set: true, auth_header: "Authorization" }), "key stored (Authorization)");
+  assert.equal(keyWords({ auth_set: false, auth_header: null }), "no key");
+  assert.equal(keyWords({}), "no key");
+  assert.equal(hostOf("https://data.bank.example/metrics/v1"), "data.bank.example");
+  assert.equal(hostOf("http://localhost:8240/bank/metrics/v1"), "localhost:8240");
+  assert.equal(hostOf(null), null);
+  assert.equal(hostOf("not an address"), null);
+  assert.equal(versionWords("1.0.0", "1.0.0"), "Metrics Spec 1.0.0 · compatible with 1.x");
+  assert.equal(versionWords("1.2.0", "1.0.0"), "Metrics Spec 1.2.0 · compatible with 1.x");
+  assert.equal(versionWords("2.0.0", "1.0.0"), "Metrics Spec 2.0.0 · not compatible: AMIRI Agent reads 1.x");
+  assert.equal(versionWords(null, "1.0.0"), "Not read yet: check it");
+  assert.equal(stateLine({ approved: { by: "Dilan", when: "10:55" }, check: null }), "Approved by Dilan, 10:55");
+  assert.equal(stateLine({ approved: null, check: null }), "Not checked yet");
+  assert.equal(stateLine({ approved: null, check: { status: "ready", current: false } }), "Changed since the last check: check it again");
+  assert.equal(stateLine({ approved: null, check: { status: "ready_with_gaps", current: true } }), "Checked: ready, with gaps, not approved yet");
+});
+
+test("the strip for an API names its host and sets no conditions", () => {
+  const api = stepStrip({ ...facts, source: "api", host: "data.bank.example", conditionsOn: null });
+  assert.equal(api[0].note, "data.bank.example");
+  assert.equal(api[1].note, "Not used for an API");
+  assert.equal(stepStrip({ ...facts, source: "api", host: null, conditionsOn: null })[0].note, "Your API");
+});
+
+test("switching between a file and an address says plainly that the approval goes", () => {
+  assert.equal(resetWords(null, "api"), null);
+  assert.equal(resetWords(null, "imported"), null);
+  assert.match(resetWords("imported", "api")!, /replaces the file now loaded, and withdraws its approval/);
+  assert.match(resetWords("api", "imported")!, /replaces the API connection now saved .* withdraws its approval/);
+  assert.match(resetWords("api", "api")!, /replaces the address now connected, and withdraws its approval/);
+  assert.equal(resetWords("imported", "imported"), "Replaces the data now loaded. You check and approve again.");
+  for (const [a, b] of [["imported", "api"], ["api", "imported"], ["api", "api"]] as const) assert.match(resetWords(a, b)!, /check and approve again\.$/);
+});
+
+test("disconnecting names what is connected and says what goes", () => {
+  const api = { configured: true, source: "url" as const, base_url: "https://data.bank.example/metrics/v1", auth_set: true, imported: null };
+  assert.equal(connectedName(api), "data.bank.example");
+  assert.equal(connectedName({ ...api, base_url: "not an address" }), "your API");
+  assert.equal(connectedName({ configured: false, source: null }), null);
+  const file = { configured: true, source: "imported" as const, imported: { about: null, file_name: "bank.json" } };
+  assert.equal(connectedName(file), "bank.json");
+  assert.equal(connectedName({ ...file, imported: { about: null, file_name: null } }), "your JSON file");
+  assert.match(disconnectWords(api), /address and stored key are deleted/);
+  assert.match(disconnectWords({ ...api, auth_set: false }), /address is deleted/);
+  assert.match(disconnectWords(file), /figures are deleted/);
+  for (const c of [api, file]) assert.match(disconnectWords(c), /approval is withdrawn and the checks switch goes off/);
 });

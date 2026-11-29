@@ -13,10 +13,11 @@ import { Skeleton } from "../../components/v2/Skeleton";
 import { Cell, Row, Table } from "../../components/v2/Table";
 import { ago, dayTime, isToday, person, plural, when } from "../../format";
 import {
-  approveWhy, CHECK_WORDS, checkPill, conformanceLine, coverageCounts, coverageHeadline, productDetail, sourceName, sourceOf, statusTone, validationWhy,
+  approveWhy, CHECK_WORDS, checkPill, conformanceLine, coverageCounts, coverageHeadline, keyWords, productDetail, sourceName, sourceOf, stateLine, statusTone, validationWhy, versionWords,
 } from "./dataWords";
 import { bulkWords, coverWords, dateWords, rangeWords, sizeWords } from "./importWords";
 
+const SPEC = "1.0.0";
 const SHOWN = 6;
 const SHORT = 8;  // up to this many conformance checks are all listed; more: the gaps, and the rest in a fold
 type Checks = Awaited<ReturnType<typeof connectApi.checks>>;
@@ -45,8 +46,25 @@ function CheckRow({ c, overall }: { c: Report["checks"][number]; overall: Report
   );
 }
 
+/** The API connected by address: where it is, whether a key is stored, the version it serves and where the connection stands. */
+function ApiConnected({ conn }: { conn: Connection }) {
+  const latest = conn.latest_check;
+  return (
+    <dl className="v2-ad-kv">
+      <dt>Source</dt><dd>Your API, read live</dd>
+      <dt>Address</dt><dd><span className="v2-mono">{conn.base_url}</span></dd>
+      {conn.openapi_url && <><dt>OpenAPI</dt><dd><span className="v2-mono">{conn.openapi_url}</span></dd></>}
+      <dt>Key</dt><dd>{keyWords(conn)}</dd>
+      <dt>Version</dt><dd>{versionWords(latest?.server_version, SPEC)}</dd>
+      <dt>State</dt><dd>{stateLine({ approved: conn.approved ? { by: person(conn.approved.by), when: when(conn.approved.at) } : null, check: latest ? { status: latest.status, current: !!latest.current } : null })}</dd>
+      {conn.updated_at && <><dt>Saved</dt><dd>{dayTime(conn.updated_at)} by {person(conn.updated_by)} <span className="v2-ad-fine">· {ago(conn.updated_at)}</span></dd></>}
+    </dl>
+  );
+}
+
 /** What was imported: the source, the file, what it covers. */
 function Imported({ conn }: { conn: Connection }) {
+  if (conn.source === "url") return <ApiConnected conn={conn} />;
   const imp = conn.imported;
   if (!imp) return null;
   const src = sourceOf(imp);
@@ -104,7 +122,7 @@ export function ResultPanel(p: ResultPanelProps) {
         {conn.approved && <Pill tone="good">Approved</Pill>}
         {conn.approved && !conn.validation_enabled && <ChecksOff />}
         <span className="v2-ad-meta">{report ? `Check run ${whenWords(report.started_at)} by ${person(report.run_by)} · ${plural(report.summary.calls, "call")} in ${report.summary.seconds} s`
-          : `Imported ${ago(conn.imported?.at)} by ${person(conn.imported?.by)}`}</span>
+          : conn.source === "url" ? `Saved ${ago(conn.updated_at)} by ${person(conn.updated_by)}` : `Imported ${ago(conn.imported?.at)} by ${person(conn.imported?.by)}`}</span>
         <span className="v2-ad-gap" />
         {history.length > 1 && report && <label className="v2-ad-pick"><span className="v2-sr">Earlier checks</span>
           <Select inline value={report.check_id} onChange={e => p.onPick(e.target.value)}>
@@ -175,7 +193,7 @@ export function ResultPanel(p: ResultPanelProps) {
             <span className="v2-mono v2-ad-call__p">{c.method} {c.path}{Object.keys(c.query).length ? "?" + new URLSearchParams(Object.entries(c.query).map(([k, v]) => [k, String(v)])).toString() : ""}</span>
             <span className="v2-mono">{c.status ?? c.error}</span><span className="v2-mono v2-ad-call__ms">{c.ms} ms</span></div>)}</div>
         </Details>)}
-      <Details title={`What was imported`} open={!report}><Imported conn={conn} /></Details>
+      <Details title={conn.source === "url" ? "The connection" : "What was imported"} open={!report || conn.source === "url"}><Imported conn={conn} /></Details>
 
       {/* step 4 and 5: approve, then use it */}
       {conn.approved ? (

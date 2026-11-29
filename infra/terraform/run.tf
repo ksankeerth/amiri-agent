@@ -182,6 +182,102 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
   member   = "allUsers"
 }
 
+# ------------------------------------------------------------------ the live sample API (optional)
+
+# The sample bank and insurer served as a Metrics Spec API (`amiri sample-api`), so "Your bank's API" on Data
+# connections can be shown end to end. The server's own image with another command; no database; made-up figures,
+# so it is public. With sample_api_key_enabled it asks for a key (SAMPLE_API_KEY), to show key authorization.
+resource "google_secret_manager_secret" "sample_api_key" {
+  count     = var.sample_api_enabled && var.sample_api_key_enabled ? 1 : 0
+  secret_id = "SAMPLE_API_KEY"
+  labels    = { app = "amiri-agent" }
+  annotations = {
+    purpose = "the key the live sample API asks for (infra/scripts/secrets.sh SAMPLE_API_KEY)"
+  }
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "sample_api_reads" {
+  count     = length(google_secret_manager_secret.sample_api_key)
+  secret_id = google_secret_manager_secret.sample_api_key[0].id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.sa["sample_api"].email}"
+}
+
+resource "google_cloud_run_v2_service" "sample_api" {
+  count               = var.sample_api_enabled ? 1 : 0
+  name                = "amiri-sample-api"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account = google_service_account.sa["sample_api"].email
+    timeout         = "300s"
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 2
+    }
+    containers {
+      image = local.images["server"]
+      # the image has no ENTRYPOINT (its CMD starts the server): this command replaces it. PORT is Cloud Run's 8080.
+      command = ["amiri"]
+      args    = ["sample-api", "--host", "0.0.0.0", "--port", "8080"]
+      ports {
+        container_port = 8080
+      }
+      resources {
+        limits            = { cpu = "1", memory = "1Gi" } # a sample is generated in memory
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+      dynamic "env" {
+        for_each = merge(local.log_env, {
+          SAMPLE_API_SCENARIO = var.sample_api_scenario
+          SAMPLE_API_PROFILE  = var.sample_api_profile == "" ? "" : "/srv/profiles/${var.sample_api_profile}.json"
+        })
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = google_secret_manager_secret.sample_api_key
+        content {
+          name = "SAMPLE_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = env.value.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.image_tag != ""
+      error_message = "No image_tag yet: run infra/scripts/build.sh first (it writes image.auto.tfvars)."
+    }
+  }
+
+  depends_on = [google_project_iam_member.grants, google_secret_manager_secret_iam_member.sample_api_reads]
+}
+
+# public: it serves made-up figures (with a key, if sample_api_key_enabled)
+resource "google_cloud_run_v2_service_iam_member" "sample_api_public" {
+  count    = length(google_cloud_run_v2_service.sample_api)
+  name     = google_cloud_run_v2_service.sample_api[0].name
+  location = google_cloud_run_v2_service.sample_api[0].location
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
 # ------------------------------------------------------------------ the tick
 
 resource "google_cloud_scheduler_job" "tick" {

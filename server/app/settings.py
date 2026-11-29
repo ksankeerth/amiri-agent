@@ -232,16 +232,36 @@ SETTINGS: dict[str, Setting] = {
                 "keeps market prices and reference data). Switch off for a real deployment."),
         Setting("DEMO_LOCK", "false", "Lock editing, deleting and the reset in the app (for a live demo where many people "
                 "click around). Alert actions and Check now are locked too; Scenario Studio and Investigate now still run."),
-        # The institution's data (imported as a JSON file, served in-process as the Metrics Spec reference API)
+        # The institution's data: an imported JSON file (served in-process as the Metrics Spec reference API), or the
+        # institution's own reference API at an address
         Setting("DATA_IMPORT_MAX_MB", "25", "The largest data file an import takes, in MB (the sample bank's example is "
                 "about 15 MB; Cloud Run takes requests up to 32 MB)."),
         Setting("DATA_CONNECTION_TIMEOUT_SECONDS", "15", "How long the connector and the validator wait for one answer "
-                "from the imported data (the spec asks for a full history within 30 seconds)."),
-        Setting("DATA_CONNECTION_MAX_CALLS", "200", "Calls one check may make at most."),
+                "from the institution's data to start, or between its parts; a whole answer gets twice this (the spec "
+                "asks for a full history within 30 seconds)."),
+        Setting("DATA_CONNECTION_MAX_CALLS", "200", "Calls one check may make at most (the institution's rate limits)."),
         Setting("DATA_CONNECTION_MAX_BYTES", "5000000", "The largest answer the connector reads; bigger ones are cut off "
                 "and reported."),
+        Setting("DATA_CONNECTION_ALLOW_LOCAL", "false", "Also let an API address be on this machine (http:// or https:// "
+                "to localhost, 127.0.0.1, ::1), e.g. the live sample API on :8240. Local development only; never on a "
+                "public deployment. Private, link-local and metadata addresses stay refused."),
+        Setting("DATA_SECRET_KEY", "", "Empty (the prototype): an API address is connected without authorization and a "
+                "key is refused. Set it (32+ random characters) to let a connection send a key in a header, stored "
+                "encrypted with it and never shown again; changing it means entering the key again.", secret=True),
         Setting("VALIDATION_TASKS_PER_TICK", "20", "Validation tasks judged per tick at most (each reads the "
                 "institution's data several times); the rest wait for the next tick."),
+        # The live sample API (uv run amiri sample-api): the sample bank and insurer as their own small service
+        Setting("SAMPLE_API_PORT", "8240", "Port of `uv run amiri sample-api` when neither --port nor PORT (set by Cloud "
+                "Run) is given."),
+        Setting("SAMPLE_API_PROFILE", "", "A profile JSON file ({institution, sections}, as for import) that shapes the "
+                "sample of its kind (bank or insurer); empty: the bundled demo profile for each kind."),
+        Setting("SAMPLE_API_SCENARIO", "", "What the sample data shows: empty for the demo's own planted effect (the "
+                "bank: remittances_fall; the insurer: floods), none for clean data, or comma-separated scenario ids "
+                "(each kind takes its own)."),
+        Setting("SAMPLE_API_KEY", "", "When set, the sample API's /metrics/v1 answers only requests that send it in "
+                "SAMPLE_API_KEY_HEADER (to show key authorization); empty: open.", secret=True),
+        Setting("SAMPLE_API_KEY_HEADER", "Authorization", "The header the sample API's key goes in. For Authorization "
+                "both the bare key and \"Bearer <key>\" are accepted."),
         Setting("SUPPORTED_REGION", "japac", "The regions the prototype is tested for, a comma list of "
                 "app/reference/regions.json ids (japac, us, or japac,us): an institution's home country and base "
                 "currency must be in one of them. An unknown id is ignored (logged). Empty is the default, japac."),

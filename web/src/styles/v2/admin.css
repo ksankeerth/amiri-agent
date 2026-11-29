@@ -58,6 +58,10 @@
 
 /* ---------- a file: drop zone, refusal, what will be imported */
 .v2-ad-file { display: flex; flex-direction: column; gap: var(--v2-sp-12); margin-top: calc(-1 * var(--v2-sp-8)); }
+/* ---------- an API address: its form */
+.v2-ad-api { display: flex; flex-direction: column; gap: var(--v2-sp-14); margin-top: calc(-1 * var(--v2-sp-8)); }
+.v2-ad-api .v2-ad-use { margin-top: 0; }
+.v2-ad-api__note { padding: var(--v2-sp-10) var(--v2-sp-12); border: 1px solid var(--v2-line); border-radius: var(--v2-r-ctl); background: var(--v2-surface); }
 .v2-ad-err {
   padding: var(--v2-sp-12) var(--v2-sp-14); border: 1px solid var(--v2-bad-line); border-radius: var(--v2-r-ctl); background: var(--v2-bad-tint);
   color: var(--v2-text-2); font-size: var(--v2-fs-meta);
@@ -186,3 +190,7 @@
   .v2-st-row { grid-template-columns: minmax(0, 1fr); }
   .v2-ad.v2-st .v2-btn { width: 100%; }
 }
+/* what is connected now, and Disconnect: one quiet line at the foot of the source column, above a hairline */
+.v2-ad-disc { display: flex; align-items: center; justify-content: space-between; gap: var(--v2-sp-12); padding-top: var(--v2-sp-16); border-top: 1px solid var(--v2-line); }
+.v2-ad-disc .v2-ad-fine { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-ad-disc .v2-ad-fine b { color: var(--v2-text); font-weight: var(--v2-fw-semibold); }
