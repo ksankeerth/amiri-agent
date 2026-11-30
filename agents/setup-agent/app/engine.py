@@ -114,6 +114,8 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             if r.notes:
                 yield TrackNotesEv(notes=[Note(**n) for n in r.notes])
             s.current_track = r.track
+            if r.preferences:  # session-wide constraints, kept past the chat window (track_loop shows them every turn)
+                s.state["preferences"] = router.merge_preferences(s.state.get("preferences", []), r.preferences)
             if r.offtopic:
                 yield MessageEv(text=offtopic_reply(current))
             else:

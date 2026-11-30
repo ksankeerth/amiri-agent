@@ -42,6 +42,9 @@ class RouterChoice(BaseModel):
     reason: str = Field(description="A few words on why.")
     notes: list[RouterNote] = Field(default_factory=list,
                                     description="Facts in the message meant for other tracks than the chosen one.")
+    preferences: list[str] = Field(default_factory=list,
+                                   description="Session-wide setup constraints or exclusions the user stated, as short "
+                                               "PII-free bullets (e.g. 'exiting Gulf remittances next quarter').")
 
 
 @dataclass
@@ -52,6 +55,7 @@ class Route:
     notes: list[dict] = field(default_factory=list)  # {track, text}, for other tracks
     offtopic: bool = False
     model_calls: int = 0
+    preferences: list[str] = field(default_factory=list)  # session-wide constraints the user stated
 
 
 ROUTER_PROMPT = """You route one message in the setup chat of Amiri Agent, a risk tool for a bank or insurer.
@@ -68,7 +72,11 @@ Rules:
   can use them. Don't put facts for the chosen track in notes. Currencies it settles or clears in, regulators
   and sanctions are rules, not footprint_flows (flows are money and goods sent to or from places). Where a
   rival, partner, regulator or hazard is based is part of that item, not footprint (footprint is only where
-  this institution itself operates).
+  this institution itself operates). When the user says where this institution itself operates ("we also have a
+  branch in Dubai"), keep their "we"/"our" in the note text.
+- Constraints or exclusions that should shape the whole setup and fit no single field ("we're exiting Gulf
+  remittances next quarter", "ignore digital-wallet rivals", "focus on EU exporters") go in preferences, a few
+  words each, no names of people, no numbers that identify anyone. Most messages have none.
 - {setup}
 
 Message: {message}
@@ -98,6 +106,33 @@ RULES_TOPIC = re.compile(r"\b(?:settle|settles|settlement|clearing|regulators?|s
 
 def note_track(n: RouterNote) -> str:
     return "rules" if RULES_TOPIC.search(n.text) else n.track
+
+
+# A place said in rivals_partners or risks is usually the rival's, partner's or hazard's ("Example Re is based in
+# Germany", T02), so footprint notes are dropped there, unless the note says it is this institution's own operation
+# ("we also have a branch in Dubai and compete with Emirates NBD there").
+OWN_OPERATION = re.compile(r"\b(?:we|we're|we've|we'll|our|ours|us)\b", re.I)
+
+
+def drop_borrowed_footprint(notes: list[dict], track: str) -> list[dict]:
+    if track not in ("rivals_partners", "risks"):
+        return notes
+    return [n for n in notes if n["track"] != "footprint_flows" or OWN_OPERATION.search(n["text"])]
+
+
+PREFERENCES_MAX = 8
+PII_LIKE = re.compile(r"@|\d{6,}|\b(?:mr|mrs|ms|dr|prof)\.?\s+[A-Z]", re.I)
+
+
+def merge_preferences(have: list[str], new: list[str]) -> list[str]:
+    """Deduplicated (ignoring case), newest last, at most PREFERENCES_MAX (oldest evicted); PII-like text dropped."""
+    out = list(have)
+    for p in new:
+        p = " ".join(p.split())[:200]
+        if not p or PII_LIKE.search(p) or any(p.casefold() == o.casefold() for o in out):
+            continue
+        out.append(p)
+    return out[-PREFERENCES_MAX:]
 
 
 def explicit_move(text: str) -> str | None:
@@ -177,25 +212,20 @@ async def route(*, text: str | None, is_answer: bool, requested: str | None, cur
     if choice and choice.track == "offtopic":
         fallback = current or ("institution" if not has_institution else "question")
         return Route(fallback, False, choice.reason, offtopic=True, model_calls=calls)
+    prefs = merge_preferences([], choice.preferences) if choice else []
     if requested:
-        notes = [n for n in notes if n["track"] != requested]
-        if requested in ("rivals_partners", "risks"):
-            notes = [n for n in notes if n["track"] != "footprint_flows"]
-        return Route(requested, requested != current, "picked by the user", notes, model_calls=calls)
+        notes = drop_borrowed_footprint([n for n in notes if n["track"] != requested], requested)
+        return Route(requested, requested != current, "picked by the user", notes, model_calls=calls, preferences=prefs)
     if not has_institution:
         notes = [n for n in notes if n["track"] != "institution"]
         return Route("institution", current != "institution", "first setup: the institution comes first", notes,
-                     model_calls=calls)
+                     model_calls=calls, preferences=prefs)
     if moved:
-        notes = [n for n in notes if n["track"] != moved]
-        if moved in ("rivals_partners", "risks"):
-            notes = [n for n in notes if n["track"] != "footprint_flows"]
-        return Route(moved, moved != current, "asked to move there", notes, model_calls=calls)
+        notes = drop_borrowed_footprint([n for n in notes if n["track"] != moved], moved)
+        return Route(moved, moved != current, "asked to move there", notes, model_calls=calls, preferences=prefs)
     if choice is None or choice.track not in TRACK_IDS:
         stay = current or "question"
         return Route(stay, stay != current, "router unavailable: stays in the current track", model_calls=calls)
     track = choice.track if (current is None or choice.track == current or choice.clearly_elsewhere) else current
-    notes = [n for n in notes if n["track"] != track]
-    if track in ("rivals_partners", "risks"):  # a place said there is the rival's, partner's or hazard's, not
-        notes = [n for n in notes if n["track"] != "footprint_flows"]  # footprint ("Example Re is in Germany", T02)
-    return Route(track, track != current, choice.reason, notes, model_calls=calls)
+    notes = drop_borrowed_footprint([n for n in notes if n["track"] != track], track)
+    return Route(track, track != current, choice.reason, notes, model_calls=calls, preferences=prefs)

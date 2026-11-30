@@ -5,6 +5,9 @@ Each track's instruction, as the scripted model receives it through the real ADK
 exactly as it was at ce1d73e for a Sri Lankan institution and for a new one with no home country yet.
 The expected text is in tests/fixtures/snapshots/ and is never regenerated: a difference here is a
 change in behaviour.
+
+Intentional changes since: rivals_partners now cites each rival's matched_products / overlap_reason (the server's
+deterministic overlap with the saved products) before offering them.
 """
 
 import json

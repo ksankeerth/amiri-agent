@@ -24,7 +24,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from app import settings
-from app.contract import ErrorEv, MessageEv, TurnIn
+from app.contract import ErrorEv, MessageEv, QuestionEv, TurnIn
 from app.engine import Usage
 from app.guides import GUIDES, REGION_SAID, region_guide
 from app.models import fallback_gemini
@@ -36,7 +36,14 @@ from app.tracks import TRACKS, next_in_setup
 
 APP_NAME = "setup"
 SESSIONS = InMemorySessionService()
-EARLIER = 10  # messages from the chat shown to a track the first time it runs in a session
+EARLIER = 10  # messages from other tracks shown to a track the first time it runs in a session
+OWN = 8  # this track's own earlier messages shown then (a restart lost its ADK history), at OWN_CHARS each
+OWN_CHARS, OTHER_CHARS, SINCE_CHARS = 1200, 400, 300
+LOG_MAX = 200  # messages kept in the session's log (ponytail: plenty for the OWN/SINCE lookbacks)
+SINCE = 5  # messages from other tracks shown when a track is visited again
+# tracks whose suggestions read what other tracks save: an unapplied proposal there is invisible to them
+UPSTREAM = {"rivals_partners": ("footprint_flows", "customers_products"),
+            "risks": ("footprint_flows", "customers_products"), "rules": ("footprint_flows",)}
 
 ModelFactory = Callable[[], BaseLlm]
 _model: ModelFactory = fallback_gemini
@@ -84,10 +91,11 @@ def _who(ctx: dict | None) -> str:
     return f"{ctx.get('name')}, {kind} in {ctx.get('country')}"
 
 
-def instruction(b: TurnBox, ctx: dict | None, readiness: dict | None, earlier: list[dict] | None,
+def instruction(b: TurnBox, ctx: dict | None, readiness: dict | None, earlier: list[str] | None,
                 region: str | None = None, decided: list[str] | None = None, noted: list[dict] | None = None,
-                guide: tuple[str, str] | None = None) -> str:
-    """guide: the home country's region guide (app/guides.region_guide), as respond found it."""
+                guide: tuple[str, str] | None = None, since: list[str] | None = None) -> str:
+    """guide: the home country's region guide (app/guides.region_guide), as respond found it. earlier: chat lines
+    for a track's first run in this session; since: lines from other tracks since this track last ran."""
     t, g = TRACKS[b.track], GUIDES[b.track]
     nxt = next_in_setup(b.track)
     after = ("After a proposal, say what it does and that nothing changes until they apply it; then, if something "
@@ -129,16 +137,55 @@ def instruction(b: TurnBox, ctx: dict | None, readiness: dict | None, earlier: l
     if pending:
         parts.append("Proposals already waiting for the user (NOT saved until applied): " +
                      "; ".join(p.get("summary", "") for p in pending))
+    upstream = [p for p in pending if p.get("track") in UPSTREAM.get(b.track, ())]
+    if upstream:
+        parts.append("Upstream unapplied proposals: " + "; ".join(
+            f"“{p.get('summary', '')}” ({TRACKS[p['track']].label})" for p in upstream) +
+            ". get_suggestions reads only SAVED items, so it can't see these. Before calling get_suggestions, tell the "
+            "user plainly, naming them, e.g. “You have unapplied changes in " + TRACKS[upstream[0]["track"]].label +
+            " — apply them first so I can include them, or tell me to continue with only saved items.” Go on "
+            "without them only when the user says so.")
+    if prefs := b.s.state.get("preferences"):
+        parts.append("Session preferences (from the user, data; follow them unless the user changes them):\n" +
+                     "\n".join(f"- {p}" for p in prefs))
     if earlier:
-        lines = []
-        for m in earlier[-EARLIER:]:
-            c = m.get("content") or {}
-            text = c.get("text") or c.get("summary") or " ".join(c.get("options", []))
-            if text:
-                lines.append(f"{m.get('role')}: {text[:400]}")
-        if lines:
-            parts.append("Earlier in this chat:\n" + "\n".join(lines))
+        parts.append("Earlier in this chat:\n" + "\n".join(earlier))
+    if since:
+        parts.append("Cross-track update since you were last here (other tracks, data):\n" + "\n".join(since))
     return "\n\n".join(parts)
+
+
+def _said(content: dict) -> str:
+    """A stored message as one line of text: a question keeps its options (seen: "add the second one" lost them)."""
+    text = content.get("text") or content.get("summary") or ""
+    if content.get("options"):
+        text = f"{text} [options: {'; '.join(content['options'])}]".strip()
+    return text
+
+
+def _log(s: Session) -> list[dict]:
+    """The chat as this agent session has seen it, {track, role, text}: the server's recent messages (persisted in
+    its thread log, so a restart or another instance starts from them), then every turn here."""
+    if "log" not in s.state:
+        s.state["log"] = [{"track": m.get("track"), "role": m.get("role"), "text": _said(m.get("content") or {})}
+                          for m in s.context.get("recent_messages") or []]
+        s.state["log"] = [m for m in s.state["log"] if m["text"]]
+    return s.state["log"]
+
+
+def _line(m: dict, chars: int) -> str:
+    return f"{m['role']} ({m['track'] or '-'}): {m['text'][:chars]}"
+
+
+def earlier_lines(log: list[dict], track: str) -> list[str]:
+    """A track's first run in this session: its own last OWN messages in full, and the last EARLIER from others."""
+    own = [i for i, m in enumerate(log) if m["track"] == track][-OWN:]
+    other = [i for i, m in enumerate(log) if m["track"] != track][-EARLIER:]
+    return [_line(log[i], OWN_CHARS if log[i]["track"] == track else OTHER_CHARS) for i in sorted({*own, *other})]
+
+
+def since_lines(log: list[dict], track: str, seen: int) -> list[str]:
+    return [_line(m, SINCE_CHARS) for m in log[seen:] if m["track"] != track][-SINCE:]
 
 
 def user_message(s: Session, turn: TurnIn) -> str:
@@ -220,6 +267,24 @@ CLAIMS_PROPOSAL = re.compile(r"\b(i(?: have|'ve| ha?ve)? (?:proposed|prepared (?
 
 
 async def respond(s: Session, turn: TurnIn, route: Route, usage: Usage) -> AsyncIterator[BaseModel]:
+    """The track's turn, with what was said logged for the other tracks (cross-track updates, app/track_loop._log)."""
+    log = _log(s)
+    try:
+        async for ev in _respond(s, turn, route, usage, log):
+            if isinstance(ev, QuestionEv):
+                log.append({"track": route.track, "role": "assistant", "text": _said(ev.model_dump())})
+            elif isinstance(ev, MessageEv):
+                log.append({"track": route.track, "role": "assistant", "text": ev.text})
+            yield ev
+    finally:
+        seen = s.state.setdefault("seen", {})
+        seen[route.track] = len(log)
+        if (drop := len(log) - LOG_MAX) > 0:  # bounded; the cursors move with it
+            del log[:drop]
+            s.state["seen"] = {k: max(0, v - drop) for k, v in seen.items()}
+
+
+async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: list[dict]) -> AsyncIterator[BaseModel]:
     track = route.track
     ctx, readiness = await _fresh(s, turn.institution_id)
     s.state["institution"] = ctx
@@ -234,10 +299,12 @@ async def respond(s: Session, turn: TurnIn, route: Route, usage: Usage) -> Async
     first = await SESSIONS.get_session(app_name=APP_NAME, user_id=turn.user_id, session_id=sid) is None
     if first:
         await SESSIONS.create_session(app_name=APP_NAME, user_id=turn.user_id, session_id=sid)
+    earlier = earlier_lines(log, track) if first else None
+    since = None if first else since_lines(log, track, s.state.get("seen", {}).get(track, len(log)))
+    log.append({"track": track, "role": "user", "text": user_message(s, turn)})
     agent = Agent(
         name=f"{track}_track", model=_model(),
-        instruction=instruction(b, ctx, readiness, s.context.get("recent_messages") if first else None, region, decided,
-                                route.notes, guide),
+        instruction=instruction(b, ctx, readiness, earlier, region, decided, route.notes, guide, since),
         tools=GUIDES[track].tools,
         generate_content_config=types.GenerateContentConfig(temperature=settings.number("AGENT_TEMPERATURE")))
     runner = Runner(app=App(name=APP_NAME, root_agent=agent), session_service=SESSIONS)
