@@ -20,10 +20,13 @@ def size_fits(own: str | None, theirs: str) -> bool:
 
 
 def suggest(rows: list[dict], kind: str, size_band: str | None, home: str, countries: set[str],
-            segment_kinds: set[str], have: set[str], place_name) -> list[dict]:
+            segment_kinds: set[str], have: set[str], place_name, products: list[tuple[str, set[str]]] = ()) -> list[dict]:
     """rows: the reference list. countries: where the institution works (home included). segment_kinds: its customer
-    groups' kinds. have: names (and aliases) already in its rivals, casefolded. Returns suggestions in create shape."""
+    groups' kinds. have: names (and aliases) already in its rivals, casefolded. products: its saved products as
+    (name, kinds of the customer groups linked to it). Returns suggestions in create shape, each with
+    matched_products (its saved products whose customers the rival also serves) and overlap_reason."""
     focus = {KIND_FOCUS[k] for k in segment_kinds if k in KIND_FOCUS}
+    by_focus = [(name, {KIND_FOCUS[k] for k in kinds if k in KIND_FOCUS}) for name, kinds in products]
     out = []
     for r in rows:
         shared = [c for c in r["countries"] if c in countries]
@@ -35,7 +38,13 @@ def suggest(rows: list[dict], kind: str, size_band: str | None, home: str, count
         where = ", ".join(place_name(c) for c in shared)
         why = f"{BAND_WORDS[r['size_band']]} {r['type']} in {where}; {', '.join(r['focus'])} customers"
         names = {r["name"].casefold(), *(a.casefold() for a in r["aliases"])}
+        matched = [n for n, f in by_focus if f & set(r["focus"])]
+        shared_focus = sorted(focus & set(r["focus"]))
+        reason = (f"Serves {', '.join(shared_focus)} customers like yours in {where}"
+                  + (f"; overlaps your {', '.join(matched)}" if matched else "")) if shared_focus else \
+            f"Same kind of institution in {where}; no customer overlap with your saved groups"
         out.append({"added": bool(names & have), "why": why, "size_band": r["size_band"], "reference_id": r["id"],
+                    "matched_products": matched, "overlap_reason": reason,
                     "_rank": (overlap != "high", home not in shared, not same_size, not same_customers, r["name"]),
                     "item": {"name": r["name"], "type": r["type"], "places": shared, "overlap": overlap,
                              "aliases": r["aliases"], "note": f"From the reference list ({why}); to be confirmed."}})

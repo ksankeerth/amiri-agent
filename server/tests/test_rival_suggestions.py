@@ -58,3 +58,19 @@ async def test_rival_suggestions_through_the_api_can_be_proposed_as_they_are(cli
     await add(client, iid, "rivals", first)  # the suggestion is valid as it is
     again = (await client.get(f"{B}/{iid}/suggestions/rivals")).json()["items"]
     assert next(x for x in again if x["item"]["name"] == first["name"])["added"] is True
+
+
+def test_each_rival_says_which_saved_products_it_overlaps():
+    products = [("Migrant Family Savings", {"individual"}), ("Export LCs", {"business"}), ("Unlinked", set())]
+    s = rivals.suggest(reference.institution_rows(), "bank", None, "LK", {"LK"}, {"individual", "business"}, set(),
+                       lambda c: c, products)
+    assert s
+    for x in s:
+        # only products whose customer groups the rival also serves, never one without a linked group
+        assert "Unlinked" not in x["matched_products"]
+        assert set(x["matched_products"]) <= {"Migrant Family Savings", "Export LCs"}
+        assert all(p in x["overlap_reason"] for p in x["matched_products"])
+    retail_only = next(x for x in s if "retail" in x["why"] and "business" not in x["why"])
+    assert retail_only["matched_products"] == ["Migrant Family Savings"]
+    # without saved products the field is empty, not invented
+    assert all(x["matched_products"] == [] for x in _suggest(home="LK", countries=("LK",), kinds={"individual"}))

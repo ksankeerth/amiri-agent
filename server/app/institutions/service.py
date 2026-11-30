@@ -816,9 +816,12 @@ class Institutions:
     def _rival_suggestions(self, state: State) -> list[dict]:
         f = state.inst["fields"]
         have = {n.casefold() for it in state.section("rivals").values() for n in [it.data["name"], *it.data.get("aliases", [])]}
-        kinds = {it.data.get("kind") for it in state.section("segments").values()}
+        segs = {sid: it.data.get("kind") for sid, it in state.section("segments").items()}
+        products = [(it.data["name"], {segs[s] for s in it.data.get("segments", []) if s in segs})
+                    for it in state.section("products").values()]
         return rivals.suggest(reference.institution_rows(), state.type, f.get("size_band"), f["home_country"],
-                              state.footprint_countries() | {f["home_country"]}, kinds, have, reference.place_name)
+                              state.footprint_countries() | {f["home_country"]}, set(segs.values()), have,
+                              reference.place_name, products)
 
     def _product_suggestions(self, state: State) -> list[dict]:
         have = {(it.data["category"], it.data["product_type"]) for it in state.section("products").values()}
