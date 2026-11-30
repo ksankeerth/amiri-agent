@@ -57,13 +57,17 @@ def set_responder(fn: Responder) -> None:
     _responder = fn
 
 
-SHORT_REPLY = re.compile(r"^\s*(yes|yeah|yep|yup|y|no|nope|n|ok|okay|sure|please|go ahead|do it|sounds good|correct|"
-                         r"right|agreed|fine|all of them|all|both|none|neither|not now|later|skip)\b", re.I)
+_SHORT_CORE = (r"yes|yeah|yep|yup|y|no|nope|n|ok|okay|sure|please|go ahead|do it|sounds good|correct|"
+               r"right|agreed|fine|all of them|all|both|none|neither|not now|later|skip")
+SHORT_REPLY = re.compile(
+    rf"^\s*(?:{_SHORT_CORE})(?:[\s,]+(?:please|thanks|thank you|go ahead|do it))*\s*[.!?]*\s*$",
+    re.I,
+)
 
 
 def is_short_reply(text: str | None) -> bool:
-    """A yes, no, ok, both, none, …, of a few words: an answer to the question just asked, not a new topic."""
-    return bool(text) and len(text) <= 60 and bool(SHORT_REPLY.match(text))
+    """A pure short yes/no/ok/both/none reply (never a longer sentence starting with 'please ...' or 'sure ...')."""
+    return bool(text) and len(text) <= 60 and bool(SHORT_REPLY.fullmatch(text))
 
 
 def offtopic_reply(track: str | None) -> str:

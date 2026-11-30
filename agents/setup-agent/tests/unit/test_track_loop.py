@@ -120,7 +120,8 @@ async def test_a_track_proposes_a_suggestion_and_says_so(world):
     evs = await turn(client, sid, text="Add our Gulf remittances.")
     assert ("proposal", {"proposal_id": "prop-1"}) in evs
     assert evs[-2][0] == "message" and evs[-2][1]["text"].startswith("Here's the Saudi flow")
-    assert evs[-1] == ("usage", {"model_calls": 3, "input_tokens": 300, "output_tokens": 30})
+    # 1 router off-topic screening call + 3 track-agent model calls
+    assert evs[-1] == ("usage", {"model_calls": 4, "input_tokens": 300, "output_tokens": 30})
     sent = server.posted()[0]
     assert (sent["track"], sent["kind"], sent["thread_id"], sent["session_id"], sent["on_behalf_of"]) == (
         "footprint_flows", "profile", "thr-1", "ses-1", "u@x")
