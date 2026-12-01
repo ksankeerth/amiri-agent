@@ -138,9 +138,10 @@ function Agent({ panel, institutionId, onTrack, onApplied, at, profileVersion, n
   const waking = status && !status.connected && status.starting;
   const offline = status && !status.connected && !status.starting;
   const left = draft.length >= MAX_CHARS * 0.8;
+  const agentState = status?.connected ? (working ? "working" : "live") : waking ? "starting" : "offline";
 
   const aside = (
-    <aside ref={root} className={`v2-sa${panel.sheet ? " is-sheet" : ""}`} aria-label="Setup agent" {...(panel.sheet ? { role: "dialog", "aria-modal": true } : {})}>
+    <aside ref={root} className={`v2-sa${panel.sheet ? " is-sheet" : ""}`} data-agent-state={agentState} aria-label="Setup agent" {...(panel.sheet ? { role: "dialog", "aria-modal": true } : {})}>
       <div className="v2-sa__head">
         {SPARK}
         <h2 className="v2-sa__t">Setup agent</h2>

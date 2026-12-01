@@ -107,3 +107,19 @@
 .v2-sa.is-sheet .v2-sa__topic { flex-basis: 150px; }
 .v2-sa.is-sheet .v2-sa__chip, .v2-sa.is-sheet .v2-sa__start { min-height: 40px; }
 @media (max-width: 719.98px) { .v2-sa__chg-w { width: 84px; } }
+
+/* live agent: a green light orbits the panel's edge (faster while it works, amber while it wakes); offline keeps the plain line.
+   The panel's own background is laid over the gradient, so only the 1.5px border shows it. */
+@property --v2-sa-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+@keyframes v2-sa-orbit { to { --v2-sa-angle: 360deg; } }
+.v2-sa:not(.is-sheet):is([data-agent-state="live"], [data-agent-state="working"], [data-agent-state="starting"]) {
+  --v2-sa-glow: var(--v2-brand);
+  border: 1.5px solid transparent;
+  background: linear-gradient(var(--v2-surface), var(--v2-surface)) padding-box,
+    conic-gradient(from var(--v2-sa-angle), var(--v2-line-ctl) 0deg 250deg, color-mix(in oklab, var(--v2-sa-glow) 55%, transparent) 295deg,
+      var(--v2-sa-glow) 330deg, var(--v2-line-ctl) 360deg) border-box;
+  box-shadow: 0 12px 32px color-mix(in oklab, var(--v2-sa-glow) 12%, transparent);
+  animation: v2-sa-orbit 7s linear infinite;
+}
+.v2-sa:not(.is-sheet)[data-agent-state="working"] { animation-duration: 2.2s; box-shadow: 0 12px 36px color-mix(in oklab, var(--v2-sa-glow) 20%, transparent); }
+.v2-sa:not(.is-sheet)[data-agent-state="starting"] { --v2-sa-glow: var(--v2-unusual); animation-duration: 3.5s; }
