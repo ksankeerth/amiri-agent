@@ -107,3 +107,30 @@
 .v2-sa.is-sheet .v2-sa__topic { flex-basis: 150px; }
 .v2-sa.is-sheet .v2-sa__chip, .v2-sa.is-sheet .v2-sa__start { min-height: 40px; }
 @media (max-width: 719.98px) { .v2-sa__chg-w { width: 84px; } }
+
+/* live agent: a green light orbits the panel's edge (faster while it works, amber while it wakes); offline keeps the plain line.
+   The panel's own background is laid over the gradient, so only the 1.5px border shows it. */
+@property --v2-sa-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+@keyframes v2-sa-orbit { to { --v2-sa-angle: 360deg; } }
+.v2-sa:not(.is-sheet):is([data-agent-state="live"], [data-agent-state="working"], [data-agent-state="starting"]) {
+  --v2-sa-glow: var(--v2-brand);
+  border: 1.5px solid transparent;
+  background: linear-gradient(var(--v2-surface), var(--v2-surface)) padding-box,
+    conic-gradient(from var(--v2-sa-angle), var(--v2-line-ctl) 0deg 250deg, color-mix(in oklab, var(--v2-sa-glow) 55%, transparent) 295deg,
+      var(--v2-sa-glow) 330deg, var(--v2-line-ctl) 360deg) border-box;
+  box-shadow: 0 12px 32px color-mix(in oklab, var(--v2-sa-glow) 12%, transparent);
+  animation: v2-sa-orbit 7s linear infinite;
+}
+.v2-sa:not(.is-sheet)[data-agent-state="working"] { animation-duration: 2.2s; box-shadow: 0 12px 36px color-mix(in oklab, var(--v2-sa-glow) 20%, transparent); }
+.v2-sa:not(.is-sheet)[data-agent-state="starting"] { --v2-sa-glow: var(--v2-unusual); animation-duration: 3.5s; }
+
+/* a table in the agent's reply (the rivals it suggests: why each matches, which of your products it overlaps). The panel is
+   ~360 px, too narrow for three columns, so each row is a small block: the rival's name, then its labelled values. */
+.v2-sa__tablewrap { margin: 4px 0 0; white-space: normal; }
+.v2-sa__table { width: 100%; border-collapse: collapse; font-size: var(--v2-fs-meta); line-height: 1.4; }
+.v2-sa__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.v2-sa__table tbody, .v2-sa__table tr, .v2-sa__table td { display: block; }
+.v2-sa__table tr { padding: 8px 0; border-top: 1px solid var(--v2-line-ctl); }
+.v2-sa__table td { padding: 1px 0; overflow-wrap: normal; }
+.v2-sa__table td:first-child { font-size: var(--v2-fs-body); font-weight: 600; padding-bottom: 2px; }
+.v2-sa__table td:not(:first-child)::before { content: attr(data-label) ": "; color: var(--v2-text-2); font-weight: 600; }

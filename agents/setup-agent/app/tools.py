@@ -18,7 +18,7 @@ from google.adk.tools import ToolContext
 from pydantic import BaseModel
 
 from app import settings
-from app.contract import ProposalEv, QuestionEv, TrackConcludedEv, TurnIn
+from app.contract import MessageEv, ProposalEv, QuestionEv, TrackConcludedEv, TurnIn
 from app.server_api import seg
 from app.sessions import Session
 from app.tracks import TRACKS
@@ -143,6 +143,8 @@ async def get_suggestions(section: str, tool_context: ToolContext) -> dict:
         return _err(f"suggestions couldn't be read ({r.status})")
     items = r.body["items"]
     out = {"status": "ok", "section": section, "items": items}
+    if section == "rivals":  # kept for the table ask_user shows above the rival chips (later turns too)
+        b.s.state["rival_rows"] = {i["item"]["name"].casefold(): i for i in items}
     # The guides say both; the model skipped them about half the time (remittance corridors dropped, a
     # missing home regulator not mentioned), so the reminder comes with the result it is reacting to.
     if section == "flows" and not items:
@@ -376,6 +378,20 @@ async def get_monitor_template(section: str, item_id: str, tool_context: ToolCon
 # ---------------------------------------------------------------- to the user
 
 
+def rival_table(rows: dict[str, dict], options: list[str]) -> str | None:
+    """A markdown table of the offered rivals, from the server's suggestions only (why each matches and which
+    saved products it overlaps), or None when an option isn't one of them (the user named it, or no suggestions)."""
+    picked = [rows.get(o.casefold()) for o in options]
+    if not picked or None in picked:
+        return None
+    cell = lambda t: " ".join(str(t).split()).replace("|", "/")  # noqa: E731
+    lines = ["Rivals that match your markets and products:", "",
+             "| Rival | Why it matches | Your products it overlaps |", "| --- | --- | --- |"]
+    lines += [f"| {cell(r['item']['name'])} | {cell(r['why'])} | {cell(', '.join(r['matched_products']) or 'None linked yet')} |"
+              for r in picked]
+    return "\n".join(lines)[:8000]
+
+
 def ask_user(question: str, options: list[str], multi: bool, tool_context: ToolContext) -> dict:
     """Asks the user a question with options to click (they can also type). Use it when the
     answer is a choice among known options. One question per turn; after it, end your turn.
@@ -403,9 +419,13 @@ def ask_user(question: str, options: list[str], multi: bool, tool_context: ToolC
                     "for them; ask for their own figures in plain text")
     if not opts or not question.strip():
         return _err("a question needs text and at least one option")
+    question = question.strip()
+    if b.track == "rivals_partners" and (table := rival_table(b.s.state.get("rival_rows") or {}, opts)):
+        b.events.append(MessageEv(text=table))
+        question = "Based on this, these are the rivals I'd suggest. Which would you like to add?"
     qid = f"q-{uuid.uuid4().hex[:8]}"
-    b.s.state.setdefault("questions", {})[qid] = {"text": question.strip(), "options": opts, "track": b.track}
-    b.events.append(QuestionEv(question_id=qid, text=question.strip()[:2000], options=opts, multi=multi))
+    b.s.state.setdefault("questions", {})[qid] = {"text": question, "options": opts, "track": b.track}
+    b.events.append(QuestionEv(question_id=qid, text=question[:2000], options=opts, multi=multi))
     b.asked = True
     tool_context.actions.skip_summarization = True  # the question is the reply: the turn ends here
     return {"status": "ok", "message": "The user sees the question and its options."}

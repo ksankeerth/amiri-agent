@@ -138,9 +138,10 @@ function Agent({ panel, institutionId, onTrack, onApplied, at, profileVersion, n
   const waking = status && !status.connected && status.starting;
   const offline = status && !status.connected && !status.starting;
   const left = draft.length >= MAX_CHARS * 0.8;
+  const agentState = status?.connected ? (working ? "working" : "live") : waking ? "starting" : "offline";
 
   const aside = (
-    <aside ref={root} className={`v2-sa${panel.sheet ? " is-sheet" : ""}`} aria-label="Setup agent" {...(panel.sheet ? { role: "dialog", "aria-modal": true } : {})}>
+    <aside ref={root} className={`v2-sa${panel.sheet ? " is-sheet" : ""}`} data-agent-state={agentState} aria-label="Setup agent" {...(panel.sheet ? { role: "dialog", "aria-modal": true } : {})}>
       <div className="v2-sa__head">
         {SPARK}
         <h2 className="v2-sa__t">Setup agent</h2>
@@ -223,9 +224,25 @@ function Message({ m, proposals, flash, open, busy, onAnswer, onDecided, profile
     default:
       if (m.role === "user") return <div className="v2-sa__me">{m.kind === "answer" ? (m.content.options ?? []).join(", ") : m.content.text}</div>;
       return (
-        <div className="v2-sa__ai">{m.content.text}
+        <div className="v2-sa__ai">{withTables(m.content.text)}
           {m.content.unverified_numbers?.length > 0 && <div className="v2-sa__warn">◆ Not found in your data: {m.content.unverified_numbers.join(", ")}. Treat as the agent's own working, not a figure from your profile.</div>}</div>);
   }
+}
+
+/** The agent's text, with any "| a | b |" block drawn as a table (the setup agent writes one, in code, above the rival chips). */
+function withTables(text?: string): ReactNode {
+  if (!text?.includes("|")) return text;
+  const row = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  return text.split(/\n{2,}/).map((block, i) => {
+    const lines = block.split("\n").filter(l => l.trim());
+    if (lines.length < 3 || !lines.every(l => l.trim().startsWith("|"))) return <Fragment key={i}>{i ? "\n\n" : ""}{block}</Fragment>;
+    const [head, , ...body] = lines.map(row);
+    return (
+      <div key={i} className="v2-sa__tablewrap"><table className="v2-sa__table">
+        <thead><tr>{head.map((h, j) => <th key={j} scope="col">{h}</th>)}</tr></thead>
+        <tbody>{body.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j} data-label={head[j]}>{c}</td>)}</tr>)}</tbody>
+      </table></div>);
+  });
 }
 
 /** The agent's question with its options: one button answers, or, when several may be chosen, the buttons pick and Send answers with all of them. */

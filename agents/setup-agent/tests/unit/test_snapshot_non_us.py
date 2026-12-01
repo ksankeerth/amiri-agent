@@ -5,6 +5,10 @@ Each track's instruction, as the scripted model receives it through the real ADK
 exactly as it was at ce1d73e for a Sri Lankan institution and for a new one with no home country yet.
 The expected text is in tests/fixtures/snapshots/ and is never regenerated: a difference here is a
 change in behaviour.
+
+Intentional changes since: rivals_partners offers rivals with ask_user and code shows a table of each one's why /
+matched_products above the chips (the server's
+deterministic overlap with the saved products) before offering them.
 """
 
 import json

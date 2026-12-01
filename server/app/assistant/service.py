@@ -35,7 +35,7 @@ from app.problems import Problem
 
 log = logging.getLogger("amiri.assistant")
 
-RECENT_MESSAGES = 20
+RECENT_MESSAGES = 40  # the setup agent rebuilds a track's own history from these after a restart
 ENGLISH_ONLY = "Sorry, I can only help in English for now. The forms work in any case."
 
 
