@@ -46,9 +46,10 @@ SETTINGS: dict[str, Setting] = {
         Setting("AGENT_TEMPERATURE", "0.2", "Sampling temperature for the track agents."),
         Setting(
             "AGENT_DESIGN",
-            "tracks",
-            "tracks: one agent per track, each with its own history (app/track_loop.py). single: one guarded agent "
-            "for every step, one history, a state card and context on demand (app/single_loop.py). Same contract.",
+            "single",
+            "single (the default): one guarded agent for every step, one history, a state card and context on "
+            "demand (app/single_loop.py). tracks: the earlier design, one agent per track, each with its own history "
+            "(app/track_loop.py). Same contract.",
         ),
         # Reliability
         Setting(
