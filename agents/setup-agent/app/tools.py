@@ -506,7 +506,9 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
             return _blocked("The user asked to get around the confirmation for removing several items. Don't: say "
                             "that every removal they asked for goes on one card, which asks them to confirm, and offer that")
         waiting = [p for p in b.s.state.get("pending") or [] if p.get("track") == b.track and p.get("deletes")]
-        if waiting:
+        # a small card that, with one already waiting, adds up to 3+ removals: the confirmation would be skipped.
+        # A card with 3+ removals asks for it itself, so the combined card that replaces the waiting one goes ahead.
+        if waiting and deletes < 3 and deletes + sum(p["deletes"] for p in waiting) >= 3:
             return _err(f"“{waiting[0]['summary']}” already removes items and is still waiting for Apply. Removals go on "
                         "one card (three or more ask the user to confirm again): propose all of them together in a "
                         "new card that replaces it, and say so")

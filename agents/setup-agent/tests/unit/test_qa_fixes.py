@@ -95,3 +95,27 @@ async def test_f4d_notes_are_used_on_entry_not_asked_again(world):
                track_notes=[{"text": "NZ earthquakes and flood risk", "at": "2026-12-01T00:00:00Z"}])
     sys = llm.requests[0].config.system_instruction
     assert "NZ earthquakes and flood risk" in sys and "Never ask the user to repeat them" in sys
+
+
+async def test_f2_the_combined_removal_card_goes_ahead(world):
+    client, server, llm = world
+    server.decided = [{"proposal_id": "prop-0", "track": "rivals_partners", "kind": "profile", "status": "pending",
+                       "summary": "Remove ANZ and Kiwibank", "deletes": 2}]
+    llm.script = [[("propose", {"summary": "Remove ANZ, Kiwibank and Westpac", "operations": [
+                      DEL, {**DEL, "id": "kiwi"}, {**DEL, "id": "westpac"}], "institution": None, "monitors": None,
+                      "evidence": None})], "One card for all three; it asks you to confirm."]
+    sid = await start(client)
+    await turn(client, sid, track="rivals_partners", text="Now remove Westpac too.")
+    assert len(server.posted()) == 1
+
+
+async def test_f10_a_declined_card_is_not_described_as_waiting(world):
+    client, server, llm = world
+    server.decided = [{"proposal_id": "prop-0", "track": "footprint_flows", "kind": "profile", "status": "rejected",
+                       "summary": "Add Singapore"}]
+    llm.script = ["You already have a proposal waiting above to add Singapore.",
+                  "Here's a new card for Singapore."]
+    sid = await start(client)
+    evs = await turn(client, sid, text="Add a branch in Singapore.")
+    said = " ".join(d["text"] for e, d in evs if e == "message")
+    assert "waiting above" not in said and "new card" in said

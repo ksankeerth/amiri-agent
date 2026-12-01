@@ -268,6 +268,12 @@ NUDGE = ("(Your last step ended without a reply. Answer the user now. If they as
 PHANTOM_NUDGE = ("(You wrote that you proposed something, but you didn't call propose, so the user sees no card. Call "
                  "propose now with those items, or say plainly that nothing has been proposed yet and why.)")
 NO_PROPOSAL = "I haven't made a proposal for that yet. Shall I put one together now?"
+# a reply that says a card is already waiting ("You already have a proposal waiting above to add Singapore") when none
+# is waiting in this track: seen after the user declined it (QA F10), the agent going by its own earlier words
+CLAIMS_WAITING = re.compile(r"\b(?:already|still)\b[^.?!]*\b(?:proposal|card)\b[^.?!]*\bwaiting\b|"
+                            r"\b(?:proposal|card)\b[^.?!]*\bwaiting (?:for you )?to (?:be )?appl", re.I)
+STALE_NUDGE = ("(No proposal is waiting in this track now: the one you mean was declined or applied, so it isn't "
+               "waiting. Do what the user asked now, and propose it again if they asked for a change.)")
 # a reply that says a proposal was made: "I have proposed …", "I've prepared a proposal", "please review and apply"
 CLAIMS_PROPOSAL = re.compile(r"\b(i(?: have|'ve| ha?ve)? (?:proposed|prepared (?:a|the) proposal|drafted (?:a|the) proposal|"
                              r"put together (?:a|the) proposal)|please (?:review|apply) (?:it|the proposal)|"
@@ -340,6 +346,10 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
     def phantom() -> bool:
         return not b.proposed and any(CLAIMS_PROPOSAL.search(t) for t in texts)
 
+    def stale_wait() -> bool:
+        here = [p for p in s.state.get("pending") or [] if p.get("track") == track]
+        return not b.proposed and not here and any(CLAIMS_WAITING.search(t) for t in texts)
+
     try:
         async for ev in run(user_message(s, turn)):
             yield ev
@@ -352,6 +362,10 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
                 yield ev
             if phantom():
                 texts[:] = [NO_PROPOSAL]
+        if stale_wait():  # it says a card here is waiting when none is: one more go, without that claim
+            texts.clear()
+            async for ev in run(STALE_NUDGE):
+                yield ev
     except LlmCallsLimitExceededError:
         yield ErrorEv(code="step_limit", message="I took too many steps on that. Could you say it again, more simply?")
     finally:
