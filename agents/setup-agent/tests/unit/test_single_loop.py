@@ -20,7 +20,7 @@ def world(monkeypatch):
     monkeypatch.setattr(track_loop, "_model", lambda: llm)
     app = FastAPI()
     app.include_router(turn_api.router)
-    app.state.sessions = SessionStore(transport=httpx.MockTransport(server.handler))
+    app.state.sessions = SessionStore(transport=httpx.MockTransport(lambda r: server.handler(r)))  # swappable
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://agent")
     return client, server, llm, route
 
@@ -108,3 +108,23 @@ async def test_off_topic_never_reaches_the_single_agent(world):
     evs = await turn(client, sid, requested_track=None, text="Tell me a joke.")
     assert evs[0][0] == "message" and evs[0][1]["text"].startswith("I can't tell jokes.")
     assert llm.requests == []
+
+
+async def test_the_steps_own_items_come_with_their_ids(world):
+    """Live run: rivals from the context have no ids, so the agent guessed them and the server refused the delete."""
+    client, server, llm, _ = world
+    base = server.handler
+
+    def handler(request):
+        if request.url.path.endswith("/profile"):
+            server.requests.append(request)
+            return httpx.Response(200, json={"sections": {"rivals": [{"id": "anz-bank-new-zealand", "name": "ANZ",
+                                                                      "version": 3}], "counterparties": []}})
+        return base(request)
+
+    server.handler = handler
+    llm.script = ["You have one rival, ANZ."]
+    sid = await start(client)
+    await turn(client, sid, track="rivals_partners", text="Who are our rivals?")
+    sys = llm.requests[0].config.system_instruction
+    assert '"rivals (saved, with ids)": [{"id": "anz-bank-new-zealand", "name": "ANZ"}]' in sys

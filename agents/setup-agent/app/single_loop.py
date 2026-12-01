@@ -32,6 +32,7 @@ from app.contract import MessageEv, QuestionEv, TurnIn
 from app.engine import Usage
 from app.guides import GUIDES, region_guide
 from app.router import Route
+from app.server_api import seg
 from app.sessions import Session
 from app.tracks import FIRST_SETUP, TRACKS, next_in_setup
 
@@ -40,16 +41,19 @@ CHAT_MORE = 40  # get_context("chat"): messages before the window
 IDENTITY = ("name", "institution_type", "subtype", "islamic", "country", "currency", "time_zone", "summary",
             "governance_body", "clearing_currencies", "status")
 COUNTED = ("footprint", "segments", "products", "flows", "regulators", "rivals", "counterparties", "risk_exposures")
-# each step's slice of the profile (keys of /context) and the suggestions it starts from, fetched before the model
-STEP_DATA: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "institution": (IDENTITY, ()),
-    "footprint_flows": (("footprint", "flows", "corridors"), ("flows",)),
-    "customers_products": (("segments", "products"), ("segments", "products")),
-    "rules": (("regulators", "clearing_currencies", "footprint"), ("regulators",)),
-    "rivals_partners": (("rivals", "counterparties", "footprint", "products"), ("rivals",)),
-    "risks": (("risk_exposures", "footprint", "flows", "segments", "products"), ("risk-exposures",)),
-    "monitors": (("risk_exposures", "regulators", "rivals", "counterparties", "flows"), ()),
-    "verification": (COUNTED + IDENTITY, ()),
+SECTIONS = ("footprint", "watch-places", "segments", "products", "flows", "regulators", "rivals", "counterparties",
+            "risk-exposures")
+# each step's own sections, with their ids (for update and delete: the context has none, and a live run guessed them),
+# what else it reads from the context, and the suggestions it starts from: fetched before the model runs
+STEP_DATA: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "institution": ((), IDENTITY, ()),
+    "footprint_flows": (("footprint", "flows", "watch-places"), ("corridors",), ("flows",)),
+    "customers_products": (("segments", "products"), (), ("segments", "products")),
+    "rules": (("regulators",), ("clearing_currencies", "footprint"), ("regulators",)),
+    "rivals_partners": (("rivals", "counterparties"), ("footprint", "products"), ("rivals",)),
+    "risks": (("risk-exposures",), ("footprint", "flows", "segments", "products"), ("risk-exposures",)),
+    "monitors": ((), ("risk_exposures", "regulators", "rivals", "counterparties", "flows"), ()),
+    "verification": (SECTIONS, IDENTITY, ()),
 }
 OLD_NAMES = ("Tool names in the steps above: get_section, get_readiness, get_history and get_agent_context are "
              "get_context; search_places, get_reference and get_field_rules are search_reference.")
@@ -115,7 +119,7 @@ def step_tools(track: str) -> list:
     if track == "monitors":
         return [get_context, search_reference, *T.MONITOR_TOOLS, T.ask_user, T.propose, T.conclude]
     tools = [get_context, search_reference, T.ask_user, T.propose, T.conclude]
-    if STEP_DATA.get(track, ((), ()))[1]:
+    if STEP_DATA.get(track, ((), (), ()))[2]:
         tools.insert(2, T.get_suggestions)
     if track == "verification":
         tools.insert(2, T.get_undo)
@@ -197,12 +201,25 @@ def instruction(b: T.TurnBox, ctx: dict | None, card: str, data: dict, window: l
 
 
 async def prefetch(b: T.TurnBox, ctx: dict | None, upstream: list[dict]) -> dict:
-    """The step's slice of the profile, and its suggestions (in parallel) unless an upstream card is waiting."""
-    keys, sections = STEP_DATA.get(b.track, ((), ()))
+    """The step's own sections with ids, what else it reads, and its suggestions, in parallel (suggestions held back
+    while an upstream card waits); the monitors step also gets the profile items a monitor can watch."""
+    own, keys, sections = STEP_DATA.get(b.track, ((), (), ()))
     data = {k: ctx[k] for k in keys if ctx and k in ctx}
-    if ctx and sections and not upstream:
-        got = await asyncio.gather(*(T.suggestions(b, sec) for sec in sections))
-        data |= {f"suggestions:{sec}": {k: v for k, v in r.items() if k != "status"} for sec, r in zip(sections, got)}
+    if not ctx:
+        return data
+    calls = {}
+    if own:
+        calls["profile"] = b.s.api.get(f"/api/v1/institutions/{seg(b.iid)}/profile")
+    if b.track == "monitors":
+        calls["candidates"] = b.s.api.get("/api/v1/monitors:draftable", institution_id=b.iid)
+    for sec in sections if not upstream else ():
+        calls[f"suggestions:{sec}"] = T.suggestions(b, sec)
+    got = dict(zip(calls, await asyncio.gather(*calls.values())))
+    if (r := got.pop("profile", None)) is not None and r.ok:
+        data |= {f"{sec} (saved, with ids)": [T._strip(i) for i in r.body["sections"].get(sec, [])] for sec in own}
+    if (r := got.pop("candidates", None)) is not None and r.ok:
+        data["monitor candidates (section, item_id; monitor_id set = already watched)"] = r.body.get("items", [])
+    data |= {k: {kk: vv for kk, vv in v.items() if kk != "status"} for k, v in got.items()}
     return data
 
 
