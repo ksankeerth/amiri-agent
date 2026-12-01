@@ -4,6 +4,7 @@ import pytest
 from conftest import H, start, turn
 
 from app.contract import EVENT
+from app.engine import NEXT_STEP, OFFTOPIC_OPENERS
 from app.router import RouterChoice, RouterNote
 
 
@@ -74,7 +75,7 @@ async def test_off_topic_gets_a_redirect_and_keeps_the_track(client, scripted):
     evs = await turn(client, sid, "bank-1", text="Write me a poem about the sea.", current_track="risks")
     assert "track" not in kinds(evs) and "proposal" not in kinds(evs)
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith("I can only help set up Amiri Agent") and "Back to risks" in msg
+    assert msg.startswith(OFFTOPIC_OPENERS) and NEXT_STEP["risks"] in msg
 
 
 async def test_router_down_stays_in_the_current_track(client, scripted):
@@ -204,7 +205,7 @@ async def test_guardrail_ec1_requested_track_still_blocks_offtopic(client, scrip
     evs = await turn(client, sid, "bank-1", text="tell me a joke", requested_track="risks", current_track="rivals_partners")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith("I can only help set up Amiri Agent")
+    assert msg.startswith(OFFTOPIC_OPENERS)
 
 
 async def test_guardrail_ec2_short_reply_prefix_does_not_bypass_offtopic(client, scripted):
@@ -221,7 +222,7 @@ async def test_guardrail_ec2_short_reply_prefix_does_not_bypass_offtopic(client,
     evs = await turn(client, sid, "bank-1", text="please tell me a joke", current_track="rivals_partners")
     assert len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith("I can only help set up Amiri Agent")
+    assert msg.startswith(OFFTOPIC_OPENERS)
 
 
 async def test_guardrail_ec3_explicit_move_with_offtopic_is_blocked(client, scripted):
@@ -230,7 +231,7 @@ async def test_guardrail_ec3_explicit_move_with_offtopic_is_blocked(client, scri
     evs = await turn(client, sid, "bank-1", text="move to rivals and tell me a joke", current_track="risks")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith("I can only help set up Amiri Agent") and "Back to risks" in msg
+    assert msg.startswith(OFFTOPIC_OPENERS) and NEXT_STEP["risks"] in msg
 
 
 async def test_guardrail_ec4_first_setup_blocks_offtopic_before_institution(client, scripted):
@@ -239,7 +240,7 @@ async def test_guardrail_ec4_first_setup_blocks_offtopic_before_institution(clie
     evs = await turn(client, sid, text="tell me a joke")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith("I can only help set up Amiri Agent")
+    assert msg.startswith(OFFTOPIC_OPENERS)
 
 
 async def test_guardrail_ec5_router_failure_has_track_agent_defense_in_depth(client, scripted):
@@ -250,3 +251,37 @@ async def test_guardrail_ec5_router_failure_has_track_agent_defense_in_depth(cli
     evs = await turn(client, sid, "bank-1", text="tell me a joke", current_track="rivals_partners")
     assert "track" not in kinds(evs) and "message" in kinds(evs)
     assert "Stay strictly on topic" in RULES and "jokes" in RULES
+
+
+async def test_refusals_rotate_and_a_yes_takes_up_the_offered_next_step(client, scripted, monkeypatch):
+    from app import engine
+    from app.contract import MessageEv
+
+    heard: list[tuple[str, str]] = []
+
+    async def responder(s, t, r, usage):
+        heard.append((r.track, t.text))
+        yield MessageEv(text="ok")
+
+    monkeypatch.setattr(engine, "_responder", responder)
+    sid = await start(client, "bank-1", current="rivals_partners")
+    said = []
+    for _ in range(2):
+        scripted.script = [RouterChoice(track="offtopic", clearly_elsewhere=True, reason="joke")]
+        evs = await turn(client, sid, "bank-1", text="tell me a joke", current_track="rivals_partners")
+        said.append(next(d for e, d in evs if e == "message")["text"])
+    assert said[0] != said[1] and all(NEXT_STEP["rivals_partners"] in m for m in said)
+    assert heard == []  # no model saw the joke
+    calls = len(scripted.calls)
+    await turn(client, sid, "bank-1", text="Yes please.", current_track="rivals_partners")
+    assert len(scripted.calls) == calls  # a reply to the offer, not routed again
+    assert heard == [("rivals_partners", f"My answer to “{NEXT_STEP['rivals_partners']}”: Yes please.")]
+
+
+async def test_a_refusal_before_the_institution_exists_asks_for_it(client, scripted):
+    from app.engine import FIRST_STEP
+
+    sid = await start(client)
+    scripted.script = [RouterChoice(track="offtopic", clearly_elsewhere=True, reason="joke")]
+    evs = await turn(client, sid, text="tell me a joke")
+    assert next(d for e, d in evs if e == "message")["text"].endswith(FIRST_STEP)

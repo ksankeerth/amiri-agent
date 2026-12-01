@@ -70,10 +70,33 @@ def is_short_reply(text: str | None) -> bool:
     return bool(text) and len(text) <= 60 and bool(SHORT_REPLY.fullmatch(text))
 
 
-def offtopic_reply(track: str | None) -> str:
-    back = f" Back to {TRACKS[track].label.lower()}: " if track and track in TRACKS and track not in ("question",) else " "
-    return ("I can only help set up Amiri Agent for your institution: who you are, where you operate, your customers, "
-            f"products, flows, rules, rivals, risks and monitors.{back}what would you like to do next?")
+# The off-topic reply is code's, never a model's (the off-topic text reaches no model): an opener that rotates, so
+# two refusals in a row don't read the same, and one real next step for the track the user is on, offered as a
+# question a plain "yes" can accept (_turn passes the offer to the track as what was answered).
+OFFTOPIC_OPENERS = (
+    "That's outside what I can help with here.",
+    "I can't help with that one; I'm only here to set up Amiri Agent for your institution.",
+    "That's not something I can do. I only work on your institution's setup.",
+    "I'll leave that one, since it isn't part of your setup.",
+)
+NEXT_STEP = {
+    "institution": "Want to check your name, home country, currency or type?",
+    "footprint_flows": "Want to add where you operate, or the money you send and receive abroad?",
+    "customers_products": "Want me to suggest products or customer groups for an institution like yours?",
+    "rules": "Want me to list the regulators and sanctions that apply to you?",
+    "rivals_partners": "Want me to suggest competitors from your products and footprint?",
+    "risks": "Want me to run the risk finder on your profile?",
+    "monitors": "Want me to draft monitors from your profile?",
+    "verification": "Want me to check whether your profile is ready to go live?",
+}
+FIRST_STEP = "Tell me your institution's name, whether it's a bank or an insurer, and its home country to start."
+ANY_STEP = "What would you like to set up next?"
+
+
+def offtopic_reply(track: str | None, n: int = 0, has_institution: bool = True) -> tuple[str, str]:
+    """The n-th refusal of the session: (the reply, the next step it offers)."""
+    step = NEXT_STEP.get(track or "", ANY_STEP) if has_institution else FIRST_STEP
+    return f"{OFFTOPIC_OPENERS[n % len(OFFTOPIC_OPENERS)]} {step}", step
 
 
 async def run_turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
@@ -106,6 +129,9 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             # A short yes/no typed straight after the agent asked something answers it, like a chip would: it stays
             # in the track that asked (seen: "Yes please." routed to another track and the accept was lost).
             replying = turn.answer is not None or (s.state.get("asked") and is_short_reply(turn.text))
+            # "yes" to the next step an off-topic reply offered: the track hears what it is agreeing to
+            if (offered := s.state.pop("offered", None)) and replying and turn.answer is None:
+                turn = turn.model_copy(update={"text": f"My answer to “{offered}”: {turn.text}"})
             r = await router.route(text=turn.text, is_answer=bool(replying), requested=turn.requested_track,
                                    current=current, has_institution=turn.institution_id is not None)
             usage.model_calls += r.model_calls
@@ -117,7 +143,12 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             if r.preferences:  # session-wide constraints, kept past the chat window (track_loop shows them every turn)
                 s.state["preferences"] = router.merge_preferences(s.state.get("preferences", []), r.preferences)
             if r.offtopic:
-                yield MessageEv(text=offtopic_reply(current))
+                n = s.state.get("refusals", 0)
+                s.state["refusals"] = n + 1
+                text, step = offtopic_reply(current, n, turn.institution_id is not None)
+                if step != ANY_STEP:
+                    s.state["offered"], s.state["asked"] = step, True
+                yield MessageEv(text=text)
             else:
                 async for ev in _responder(s, turn, r, usage):
                     yield ev
