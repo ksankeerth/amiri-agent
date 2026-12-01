@@ -402,6 +402,8 @@ async def drive(s: Session, turn: TurnIn, b: TurnBox, agent: Agent, sid: str, us
     s.state["asked"] = bool(b.asked or text.rstrip().endswith("?"))
     if not b.asked and (offer := router.offered_track(text, track)):  # "…footprint and flows next?": yes moves there
         s.state["offered"] = {"step": offer[0], "track": offer[1]}
+    # live (B10): "**governance_body**" shown as typed; the bubble draws no markdown
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     if text:
         yield MessageEv(text=text[:8000])
     elif not (b.asked or b.proposed or b.concluded):

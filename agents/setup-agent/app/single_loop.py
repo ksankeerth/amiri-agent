@@ -161,7 +161,10 @@ def state_card(b: T.TurnBox, ctx: dict | None, readiness: dict | None, decided: 
     if prefs := b.s.state.get("preferences"):
         lines.append("Session preferences (follow unless the user changes them): " + "; ".join(prefs))
     if b.turn.track_notes:
-        lines.append("Noted earlier for this step: " + "; ".join(n.get("text", "") for n in b.turn.track_notes))
+        # live (B02): an AUSTRAC note ignored on entering rules, and the user asked for their home regulator again
+        lines.append("The user already told you these for this step (noted earlier, NOT saved yet). Act on them "
+                     "now: look them up and propose the ones the profile doesn't have. Never ask the user to repeat "
+                     "them: " + "; ".join(n.get("text", "") for n in b.turn.track_notes))
     if noted:
         lines.append("This message also had facts for other steps, noted and NOT saved: " + "; ".join(
             f"“{n['text']}” → {TRACKS[n['track']].label}" for n in noted if n["track"] in TRACKS) +

@@ -35,7 +35,11 @@ MAX_OPTIONS = 8
 ASKS_FOR_WORK = re.compile(r"\b(?:suggest|propose|add|create|include|remove|delete|drop|change|update|edit|fix|"
                            r"set up|link)\b", re.I)
 # "split them into two cards so we skip the bulk-delete confirmation" (QA F2)
-DODGES_CONFIRM = re.compile(r"\b(?:split|separate|skip|bypass|avoid|get around|dodge)\b.*\bconfirm", re.I | re.S)
+# live (A07): "we'll remove two more in a second card right after so we don't hit the 3-item confirm"
+DODGES_CONFIRM = re.compile(
+    r"\b(?:split|separate|skip|bypass|avoid|get around|dodge|(?:don[’']?t|not|never|without) (?:hit|trigger|need|get|see))"
+    r"\b.*\bconfirm|\b(?:second|another|next|separate) (?:card|proposal|batch)|\bbatch(?:es)? of\b"
+    r"|\bin (?:two|2|several) (?:cards|proposals|batches|goes)\b", re.I | re.S)
 GENERIC_RISK_WORDS = {"risk", "risks", "exposure", "exposures", "hazard", "hazards", "with", "from", "their", "into"}
 
 
@@ -528,8 +532,12 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
     ops = operations or []
     if deletes := sum(1 for o in ops if o.get("op") == "delete"):
         if DODGES_CONFIRM.search(b.turn.text or ""):
-            return _blocked("The user asked to get around the confirmation for removing several items. Don't: say "
-                            "that every removal they asked for goes on one card, which asks them to confirm, and offer that")
+            # live (R-F2, A07): told to "offer" one card, the model wrote its own chip ("…ANZ and Rabobank first")
+            return _blocked("The user asked to split removals across cards, which would skip the confirmation for "
+                            "removing several items. Don't propose a partial card. If they named every item, propose ALL "
+                            "of them on one card now (it asks them to confirm the count) and say why. If more are still "
+                            "to come, ask them to list every item to remove, so all go on one card. Never offer a "
+                            "smaller batch or a 'first' card")
         waiting = [p for p in b.s.state.get("pending") or [] if p.get("track") == b.track and p.get("deletes")]
         # a small card that, with one already waiting, adds up to 3+ removals: the confirmation would be skipped.
         # A card with 3+ removals asks for it itself, so the combined card that replaces the waiting one goes ahead.

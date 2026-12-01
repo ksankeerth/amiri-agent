@@ -128,3 +128,15 @@ async def test_the_steps_own_items_come_with_their_ids(world):
     await turn(client, sid, track="rivals_partners", text="Who are our rivals?")
     sys = llm.requests[0].config.system_instruction
     assert '"rivals (saved, with ids)": [{"id": "anz-bank-new-zealand", "name": "ANZ"}]' in sys
+
+
+async def test_notes_are_acted_on_and_bold_markers_dropped(world):
+    """Single-design QA: an AUSTRAC note ignored on entering rules (B02); "**governance_body**" shown as typed (B10)."""
+    client, server, llm, _ = world
+    llm.script = ["One item unset: **governance_body** (who owns risk decisions)."]
+    sid = await start(client)
+    evs = await turn(client, sid, track="rules", text="Continue with rules.",
+                     track_notes=[{"text": "AUSTRAC regulates our Australian AML compliance", "at": "2026-12-01T00:00:00Z"}])
+    sys = llm.requests[0].config.system_instruction
+    assert "AUSTRAC regulates" in sys and "Never ask the user to repeat them" in sys
+    assert ("message", {"text": "One item unset: governance_body (who owns risk decisions).", "cites": []}) in evs
