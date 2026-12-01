@@ -6,7 +6,8 @@ exactly as it was at ce1d73e for a Sri Lankan institution and for a new one with
 The expected text is in tests/fixtures/snapshots/ and is never regenerated: a difference here is a
 change in behaviour.
 
-Intentional changes since: rivals_partners now cites each rival's matched_products / overlap_reason (the server's
+Intentional changes since: rivals_partners offers rivals with ask_user and code shows a table of each one's why /
+matched_products above the chips (the server's
 deterministic overlap with the saved products) before offering them.
 """
 

@@ -107,3 +107,25 @@ async def test_after_a_restart_a_track_sees_its_own_turns_and_the_options_it_off
     assert "Which rivals shall I add? [options: DFCC Bank; Sampath Bank]" in txt
     assert long_why.strip() in txt  # its own message in full, not cut at 400
     assert "Footprint 14" in txt and "Footprint 0" not in txt  # other tracks: the last EARLIER only
+
+
+RIVAL = {"added": False, "why": "Large bank in Sri Lanka; retail, business customers", "matched_products": ["Pawning"],
+         "overlap_reason": "x", "item": {"name": "Hatton | National", "type": "bank", "places": ["LK"]}}
+
+
+async def test_rival_chips_come_with_a_table_built_from_the_suggestions_only(world):
+    client, server, llm = world
+    server.suggestions = {"rivals": [RIVAL]}
+    ask = {"question": "Which do you want?", "options": ["Hatton | National"], "multi": True}
+    llm.script = [[("get_suggestions", {"section": "rivals"})], [("ask_user", ask)],
+                  [("ask_user", {**ask, "options": ["Made Up Bank"]})]]
+    sid = await start(client)
+    evs = await turn(client, sid, track="rivals_partners", text="Suggest competitors as a table.")
+    kinds = [e for e, _ in evs if e in ("message", "question")]
+    assert kinds == ["message", "question"]  # the table first, then the chips
+    table = next(d for e, d in evs if e == "message")["text"]
+    assert "| Hatton / National | Large bank in Sri Lanka; retail, business customers | Pawning |" in table
+    assert next(d for e, d in evs if e == "question")["text"].startswith("Based on this")
+    # a later turn reuses the session's suggestions; a name that isn't one of them gets no table
+    evs = await turn(client, sid, track="rivals_partners", text="Others?")
+    assert [e for e, _ in evs if e in ("message", "question")] == ["question"]

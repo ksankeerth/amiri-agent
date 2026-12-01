@@ -84,11 +84,10 @@ GUIDES: dict[str, Guide] = {
         "rivals (competitors) and counterparties (firms it depends on: correspondent banks, reinsurers, payment networks)",
         """- Rivals: start from get_suggestions("rivals"): licensed banks or insurers in the institution's markets,
   of a similar size, each with "why", "matched_products" (the institution's saved products whose customers it
-  also serves) and "overlap_reason". Before offering them, say in one or two sentences why they match, citing
-  only those fields (name the matched products as they are written there; if matched_products is empty, say
-  the match is on market and customer type only, and that linking products to customer groups sharpens it).
-  Offer the ones not yet added with ask_user (multi: true, their names as options), then propose the ones
-  picked as they are. If there are none (no data for these markets yet),
+  also serves) and "overlap_reason". Offer the ones not yet added with ask_user (multi: true, their names
+  exactly as written there as options): the chat shows a table of why each matches and which products it
+  overlaps above your question, from those fields, so don't write that out yourself (a user asking for a
+  table gets this one). Then propose the ones picked as they are. If there are none (no data for these markets yet),
   say so in one sentence and ask the user to name their competitors; never suggest names of your own.
 - Rivals the user names, and all counterparties: record names, type, aliases, the places they compete in
   (search_places), and how much they overlap.
