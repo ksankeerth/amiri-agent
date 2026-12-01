@@ -143,7 +143,11 @@ async def get_suggestions(section: str, tool_context: ToolContext) -> dict:
         status; items: {added, item, why?}. Numbers in an item (a flow's value, a hazard's months)
         come with its reference (figure_id, hazard_id) and may be proposed as they are.
     """
-    b = box(tool_context)
+    return await suggestions(box(tool_context), section)
+
+
+async def suggestions(b: TurnBox, section: str) -> dict:
+    """get_suggestions for a turn (the single agent prefetches with it, app/single_loop.py)."""
     if (blocked := _no_institution(b)) is not None:
         return blocked
     if section not in SUGGESTION_SECTIONS:

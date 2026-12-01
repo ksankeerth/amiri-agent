@@ -321,6 +321,15 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
         instruction=instruction(b, ctx, readiness, earlier, region, decided, route.notes, guide, since),
         tools=GUIDES[track].tools,
         generate_content_config=types.GenerateContentConfig(temperature=settings.number("AGENT_TEMPERATURE")))
+    async for ev in drive(s, turn, b, agent, sid, usage, ctx, guide, began_in):
+        yield ev
+
+
+async def drive(s: Session, turn: TurnIn, b: TurnBox, agent: Agent, sid: str, usage: Usage, ctx: dict | None,
+                guide: tuple[str, str] | None, began_in: str | None) -> AsyncIterator[BaseModel]:
+    """Runs a turn's agent and checks what it did (shared with app/single_loop.py): a nudge when it ends with
+    nothing, a caught phantom proposal, waiting cards from other tracks pointed out once, then the reply."""
+    track = b.track
     runner = Runner(app=App(name=APP_NAME, root_agent=agent), session_service=SESSIONS)
     BOXES[sid] = b
     texts: list[str] = []

@@ -33,7 +33,7 @@ async def health_details(request: Request):
     from app import settings
 
     return JSONResponse({"service": "amiri-setup-agent", "status": "ok", "contract": CONTRACT_VERSION,
-                         "sessions": len(store(request)), "models": {"agent": settings.names("AGENT_MODELS"),
+                         "sessions": len(store(request)), "design": settings.raw("AGENT_DESIGN") or "tracks", "models": {"agent": settings.names("AGENT_MODELS"),
                                                                      "router": settings.names("ROUTER_MODELS")}},
                         headers=H)
 
