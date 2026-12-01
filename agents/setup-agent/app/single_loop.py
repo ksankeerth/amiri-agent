@@ -143,7 +143,9 @@ def state_card(b: T.TurnBox, ctx: dict | None, readiness: dict | None, decided: 
         open_ = [f"{c['id']} ({c['level']}): {c['message']}" for c in readiness.get("checks", []) if not c["ok"]]
         lines.append("Open before going live: " + ("; ".join(open_) if open_ else "nothing"))
     pending = b.s.state.get("pending") or []
-    if pending:
+    if not pending:
+        lines.append("Waiting for the user's Apply: nothing (declined or applied cards aren't waiting)")
+    else:
         lines.append("Waiting for the user's Apply, NOT saved: " + "; ".join(
             f"“{p.get('summary', '')}” ({TRACKS[p['track']].label if p.get('track') in TRACKS else p.get('track')})"
             for p in pending))
