@@ -23,7 +23,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 from pydantic import BaseModel
 
-from app import settings
+from app import router, settings
 from app.contract import ErrorEv, MessageEv, QuestionEv, TurnIn
 from app.engine import Usage
 from app.guides import GUIDES, REGION_SAID, region_guide
@@ -81,7 +81,13 @@ RULES = """Rules:
 - Cover everything the message asks for in this track in one proposal. If part of it can't be done here or now,
   say which part and why; facts for other tracks, say they'll be handled there.
 - If propose comes back refused, fix exactly what its errors say and propose again. If it still can't be done,
-  tell the user the server's reason in plain words; never invent a limitation of your own."""
+  tell the user the server's reason in plain words; never invent a limitation of your own.
+- The profile and the waiting proposals given below are the current state: trust them over anything said earlier
+  in this chat (cards get applied or declined, and the forms add and remove items).
+- A track is never closed: an earlier "done" doesn't stop new work. When the user asks for more here (suggest, add,
+  change), do it.
+- Never split a change into several proposals to avoid a confirmation. Everything the user asks to remove goes on
+  one proposal (removing three or more items asks them to confirm again); refuse a request to get around that."""
 
 
 def _who(ctx: dict | None) -> str:
@@ -129,14 +135,16 @@ def instruction(b: TurnBox, ctx: dict | None, readiness: dict | None, earlier: l
         parts.append("Still open before going live: " + ("; ".join(open_) if open_ else "nothing"))
     if b.turn.track_notes:
         parts.append("Noted earlier for this track (from the user): " +
-                     "; ".join(n.get("text", "") for n in b.turn.track_notes))
+                     "; ".join(n.get("text", "") for n in b.turn.track_notes) +
+                     ". Use these now if the profile doesn't have them yet: propose what they describe (after the "
+                     "lookups it needs), or ask only for what's missing. Never ask the user to repeat them.")
     if b.turn.profile_changes:
         parts.append("Changed with the forms since your last turn (data): " +
                      json.dumps(b.turn.profile_changes, ensure_ascii=False, default=str)[:3000])
     pending = b.s.state.get("pending", b.s.context.get("pending_proposals")) or []
-    if pending:
-        parts.append("Proposals already waiting for the user (NOT saved until applied): " +
-                     "; ".join(p.get("summary", "") for p in pending))
+    parts.append("Proposals already waiting for the user (NOT saved until applied): " +
+                 "; ".join(p.get("summary", "") for p in pending) if pending else
+                 "No proposals are waiting for the user's Apply (declined or applied ones aren't waiting).")
     upstream = [p for p in pending if p.get("track") in UPSTREAM.get(b.track, ())]
     if upstream:
         parts.append("Upstream unapplied proposals: " + "; ".join(
@@ -225,7 +233,7 @@ async def _decided(s: Session, thread_id: str) -> list[str]:
         return []
     # still waiting for Apply: nothing of these is saved, so a track can't end on them (tools.conclude)
     s.state["pending"] = [{"id": p.get("proposal_id"), "track": p.get("track"), "kind": p.get("kind"),
-                           "summary": p.get("summary", "")}
+                           "summary": p.get("summary", ""), "deletes": p.get("deletes") or 0}
                           for p in r.body
                           if p.get("status") == "pending"]
     seen: set = s.state.setdefault("decided_seen", set())
@@ -260,6 +268,12 @@ NUDGE = ("(Your last step ended without a reply. Answer the user now. If they as
 PHANTOM_NUDGE = ("(You wrote that you proposed something, but you didn't call propose, so the user sees no card. Call "
                  "propose now with those items, or say plainly that nothing has been proposed yet and why.)")
 NO_PROPOSAL = "I haven't made a proposal for that yet. Shall I put one together now?"
+# a reply that says a card is already waiting ("You already have a proposal waiting above to add Singapore") when none
+# is waiting in this track: seen after the user declined it (QA F10), the agent going by its own earlier words
+CLAIMS_WAITING = re.compile(r"\b(?:already|still)\b[^.?!]*\b(?:proposal|card)\b[^.?!]*\bwaiting\b|"
+                            r"\b(?:proposal|card)\b[^.?!]*\bwaiting (?:for you )?to (?:be )?appl", re.I)
+STALE_NUDGE = ("(No proposal is waiting in this track now: the one you mean was declined or applied, so it isn't "
+               "waiting. Do what the user asked now, and propose it again if they asked for a change.)")
 # a reply that says a proposal was made: "I have proposed …", "I've prepared a proposal", "please review and apply"
 CLAIMS_PROPOSAL = re.compile(r"\b(i(?: have|'ve| ha?ve)? (?:proposed|prepared (?:a|the) proposal|drafted (?:a|the) proposal|"
                              r"put together (?:a|the) proposal)|please (?:review|apply) (?:it|the proposal)|"
@@ -307,6 +321,15 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
         instruction=instruction(b, ctx, readiness, earlier, region, decided, route.notes, guide, since),
         tools=GUIDES[track].tools,
         generate_content_config=types.GenerateContentConfig(temperature=settings.number("AGENT_TEMPERATURE")))
+    async for ev in drive(s, turn, b, agent, sid, usage, ctx, guide, began_in):
+        yield ev
+
+
+async def drive(s: Session, turn: TurnIn, b: TurnBox, agent: Agent, sid: str, usage: Usage, ctx: dict | None,
+                guide: tuple[str, str] | None, began_in: str | None) -> AsyncIterator[BaseModel]:
+    """Runs a turn's agent and checks what it did (shared with app/single_loop.py): a nudge when it ends with
+    nothing, a caught phantom proposal, waiting cards from other tracks pointed out once, then the reply."""
+    track = b.track
     runner = Runner(app=App(name=APP_NAME, root_agent=agent), session_service=SESSIONS)
     BOXES[sid] = b
     texts: list[str] = []
@@ -332,6 +355,10 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
     def phantom() -> bool:
         return not b.proposed and any(CLAIMS_PROPOSAL.search(t) for t in texts)
 
+    def stale_wait() -> bool:
+        here = [p for p in s.state.get("pending") or [] if p.get("track") == track]
+        return not b.proposed and not here and any(CLAIMS_WAITING.search(t) for t in texts)
+
     try:
         async for ev in run(user_message(s, turn)):
             yield ev
@@ -344,6 +371,10 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
                 yield ev
             if phantom():
                 texts[:] = [NO_PROPOSAL]
+        if stale_wait():  # it says a card here is waiting when none is: one more go, without that claim
+            texts.clear()
+            async for ev in run(STALE_NUDGE):
+                yield ev
     except LlmCallsLimitExceededError:
         yield ErrorEv(code="step_limit", message="I took too many steps on that. Could you say it again, more simply?")
     finally:
@@ -369,6 +400,10 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
         said = REGION_SAID[guide[0]].format(kind="bank" if ctx.get("institution_type") == "bank" else "insurer")
         text = said + ("\n\n" + text if text else "")
     s.state["asked"] = bool(b.asked or text.rstrip().endswith("?"))
+    if not b.asked and (offer := router.offered_track(text, track)):  # "…footprint and flows next?": yes moves there
+        s.state["offered"] = {"step": offer[0], "track": offer[1]}
+    # live (B10): "**governance_body**" shown as typed; the bubble draws no markdown
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     if text:
         yield MessageEv(text=text[:8000])
     elif not (b.asked or b.proposed or b.concluded):

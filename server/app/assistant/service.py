@@ -322,6 +322,15 @@ class AssistantService:
             if s["ended_at"] or s["last_active_at"] < now - self._idle():
                 raise Problem(409, "session_ended", "The session ended; start a new one (the chat history stays).")
             await self._rate_limit(conn, user, now)
+            if answer is not None:  # a chip answer skips the agent's off-topic screen: only to a question it asked here
+                cur = await conn.execute(
+                    """SELECT content FROM assistant.messages WHERE thread_id = %s AND kind = 'question'
+                       AND content ->> 'question_id' = %s ORDER BY message_id DESC LIMIT 1""",
+                    (s["thread_id"], str(answer.get("question_id"))))
+                q = await cur.fetchone()
+                if not q or not set(answer.get("options") or []) <= set((q["content"] or {}).get("options") or []):
+                    raise Problem(422, "unknown_question", "That answer isn't to a question in this chat, or isn't one "
+                                                           "of its options; type it as a message instead.")
             turn_id = "turn-" + uuid.uuid4().hex[:10]
             cur = await conn.execute(
                 """UPDATE assistant.threads SET turn_id = %s, turn_started_at = %s WHERE thread_id = %s

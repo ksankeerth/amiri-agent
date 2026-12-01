@@ -66,9 +66,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runner = runner
     logger.info("settings: %s", settings.current())
     app.state.sessions = SessionStore()
-    from app import engine, track_loop
+    from app import engine, single_loop, track_loop
 
-    engine.set_responder(track_loop.respond)
+    single = settings.raw("AGENT_DESIGN") == "single"
+    engine.set_responder(single_loop.respond if single else track_loop.respond)
+    logger.info("agent design: %s", "single (app/single_loop.py)" if single else "tracks (app/track_loop.py)")
     app.state.agent_app_name = adk_app.name
     await attach_a2a_routes(
         app,
