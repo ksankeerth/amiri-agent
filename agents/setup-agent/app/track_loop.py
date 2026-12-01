@@ -23,7 +23,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 from pydantic import BaseModel
 
-from app import settings
+from app import router, settings
 from app.contract import ErrorEv, MessageEv, QuestionEv, TurnIn
 from app.engine import Usage
 from app.guides import GUIDES, REGION_SAID, region_guide
@@ -81,7 +81,13 @@ RULES = """Rules:
 - Cover everything the message asks for in this track in one proposal. If part of it can't be done here or now,
   say which part and why; facts for other tracks, say they'll be handled there.
 - If propose comes back refused, fix exactly what its errors say and propose again. If it still can't be done,
-  tell the user the server's reason in plain words; never invent a limitation of your own."""
+  tell the user the server's reason in plain words; never invent a limitation of your own.
+- The profile and the waiting proposals given below are the current state: trust them over anything said earlier
+  in this chat (cards get applied or declined, and the forms add and remove items).
+- A track is never closed: an earlier "done" doesn't stop new work. When the user asks for more here (suggest, add,
+  change), do it.
+- Never split a change into several proposals to avoid a confirmation. Everything the user asks to remove goes on
+  one proposal (removing three or more items asks them to confirm again); refuse a request to get around that."""
 
 
 def _who(ctx: dict | None) -> str:
@@ -129,14 +135,16 @@ def instruction(b: TurnBox, ctx: dict | None, readiness: dict | None, earlier: l
         parts.append("Still open before going live: " + ("; ".join(open_) if open_ else "nothing"))
     if b.turn.track_notes:
         parts.append("Noted earlier for this track (from the user): " +
-                     "; ".join(n.get("text", "") for n in b.turn.track_notes))
+                     "; ".join(n.get("text", "") for n in b.turn.track_notes) +
+                     ". Use these now if the profile doesn't have them yet: propose what they describe (after the "
+                     "lookups it needs), or ask only for what's missing. Never ask the user to repeat them.")
     if b.turn.profile_changes:
         parts.append("Changed with the forms since your last turn (data): " +
                      json.dumps(b.turn.profile_changes, ensure_ascii=False, default=str)[:3000])
     pending = b.s.state.get("pending", b.s.context.get("pending_proposals")) or []
-    if pending:
-        parts.append("Proposals already waiting for the user (NOT saved until applied): " +
-                     "; ".join(p.get("summary", "") for p in pending))
+    parts.append("Proposals already waiting for the user (NOT saved until applied): " +
+                 "; ".join(p.get("summary", "") for p in pending) if pending else
+                 "No proposals are waiting for the user's Apply (declined or applied ones aren't waiting).")
     upstream = [p for p in pending if p.get("track") in UPSTREAM.get(b.track, ())]
     if upstream:
         parts.append("Upstream unapplied proposals: " + "; ".join(
@@ -225,7 +233,7 @@ async def _decided(s: Session, thread_id: str) -> list[str]:
         return []
     # still waiting for Apply: nothing of these is saved, so a track can't end on them (tools.conclude)
     s.state["pending"] = [{"id": p.get("proposal_id"), "track": p.get("track"), "kind": p.get("kind"),
-                           "summary": p.get("summary", "")}
+                           "summary": p.get("summary", ""), "deletes": p.get("deletes") or 0}
                           for p in r.body
                           if p.get("status") == "pending"]
     seen: set = s.state.setdefault("decided_seen", set())
@@ -369,6 +377,8 @@ async def _respond(s: Session, turn: TurnIn, route: Route, usage: Usage, log: li
         said = REGION_SAID[guide[0]].format(kind="bank" if ctx.get("institution_type") == "bank" else "insurer")
         text = said + ("\n\n" + text if text else "")
     s.state["asked"] = bool(b.asked or text.rstrip().endswith("?"))
+    if not b.asked and (offer := router.offered_track(text, track)):  # "…footprint and flows next?": yes moves there
+        s.state["offered"] = {"step": offer[0], "track": offer[1]}
     if text:
         yield MessageEv(text=text[:8000])
     elif not (b.asked or b.proposed or b.concluded):

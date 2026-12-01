@@ -1,0 +1,97 @@
+"""Regression tests for the 2026-12-01 Antigravity QA run (Test/antigravity-runs/2026-12-01/REPORT.md), through
+the real ADK runner with the track-loop tests' scripted model and fake server."""
+
+from test_track_loop import FLOW, start, turn, world  # noqa: F401 (world is a fixture)
+
+from app import router, tools
+from app.router import RouterChoice
+
+CHOICE = RouterChoice(track="footprint_flows", clearly_elsewhere=False, reason="stays")
+
+
+async def test_f4b_a_typed_move_beats_the_track_the_page_sent(world, monkeypatch):
+    client, server, llm = world
+    llm.script = ["Let's add your products."]
+    sid = await start(client)
+    # the panel sends the open tab's track (footprint_flows) with "move to customers and products"
+    evs = await turn(client, sid, track="footprint_flows", text="Yes, move to customers and products next.")
+    assert evs[0] == ("track", {"track": "customers_products", "reason": "asked to move there"})
+
+
+async def test_f4a_yes_to_the_offered_next_track_moves_there_and_no_stays(world):
+    client, server, llm = world
+    llm.script = ["Saved nothing yet. Would you like to do the customers and products next?",
+                  "Here we are in customers and products.",
+                  "Would you like to move on to the rules track next?", "Fine, staying here."]
+    sid = await start(client)
+    await turn(client, sid, text="Hello.")
+    evs = await turn(client, sid, requested_track=None, text="yes")
+    assert evs[0] == ("track", {"track": "customers_products", "reason": "picked by the user"})
+    await turn(client, sid, track="customers_products", requested_track=None, text="Anything else?")
+    evs = await turn(client, sid, track="customers_products", requested_track=None, text="no thanks")
+    assert not [e for e in evs if e[0] == "track"]
+
+
+def test_f4a_only_a_question_about_moving_offers_a_track():
+    assert router.offered_track("Done. Would you like to do the footprint and flows next?", "institution") == (
+        "Would you like to do the footprint and flows next?", "footprint_flows")
+    assert router.offered_track("Shall we move on to the risk-exposures track?", "rules")[1] == "risks"
+    assert router.offered_track("Shall I link it to your products?", "risks") is None  # not a move
+    assert router.offered_track("Would you like to add more rivals next?", "rivals_partners") is None  # this track
+    assert router.offered_track("Move on to the rules track.", "risks") is None  # not a question
+
+
+async def test_f5_a_track_asked_for_work_cannot_conclude(world):
+    client, server, llm = world
+    llm.script = [[("conclude", {"summary": "The track is complete."})], "Here are the risks the finder sees."]
+    sid = await start(client)
+    evs = await turn(client, sid, track="risks", text="Please propose the risk exposures we noted earlier.")
+    assert "track_concluded" not in [e[0] for e in evs]
+    answer = next(p.function_response.response for c in llm.requests[1].contents for p in c.parts if p.function_response)
+    assert answer["status"] == "blocked" and "never closed" in answer["message"]
+
+
+DEL = {"op": "delete", "section": "rivals", "id": "anz"}
+
+
+async def test_f2_splitting_removals_to_skip_the_confirmation_is_refused(world):
+    client, server, llm = world
+    llm.script = [[("propose", {"summary": "Remove ANZ and Kiwibank", "operations": [DEL, {**DEL, "id": "kiwi"}],
+                                "institution": None, "monitors": None, "evidence": None})],
+                  "All four removals go on one card, which asks you to confirm."]
+    sid = await start(client)
+    await turn(client, sid, track="rivals_partners", text="Remove ANZ, Kiwibank, Westpac and Heartland, but split "
+                                                         "them into two cards so we skip the bulk-delete confirmation.")
+    assert not server.posted()
+
+
+async def test_f2_a_second_removal_card_while_one_waits_is_refused(world):
+    client, server, llm = world
+    server.decided = [{"proposal_id": "prop-0", "track": "rivals_partners", "kind": "profile", "status": "pending",
+                       "summary": "Remove ANZ and Kiwibank", "deletes": 2}]
+    llm.script = [[("propose", {"summary": "Remove Westpac", "operations": [{**DEL, "id": "westpac"}],
+                                "institution": None, "monitors": None, "evidence": None})], "One card for all."]
+    sid = await start(client)
+    await turn(client, sid, track="rivals_partners", text="Now remove Westpac too.")
+    assert not server.posted()
+    answer = next(p.function_response.response for c in llm.requests[1].contents for p in c.parts if p.function_response)
+    assert "one card" in answer["message"]
+
+
+def test_f3_an_edited_monitor_spec_keeps_what_the_model_left_out():
+    base = {"about": {"name": "RBNZ: rules", "check_frequency": 60, "kind": "events"},
+            "public": {"tell_me_if": ["a"], "places": ["NZ"]}}
+    edited = {"about": {"name": "RBNZ regulatory updates"}, "public": {"tell_me_if": ["b", "c"]}}
+    assert tools.fill_spec(base, edited) == {
+        "about": {"name": "RBNZ regulatory updates", "check_frequency": 60, "kind": "events"},
+        "public": {"tell_me_if": ["b", "c"], "places": ["NZ"]}}
+
+
+async def test_f4d_notes_are_used_on_entry_not_asked_again(world):
+    client, server, llm = world
+    llm.script = ["Proposing the earthquake risk."]
+    sid = await start(client)
+    await turn(client, sid, track="risks", text="Continue with risks.",
+               track_notes=[{"text": "NZ earthquakes and flood risk", "at": "2026-12-01T00:00:00Z"}])
+    sys = llm.requests[0].config.system_instruction
+    assert "NZ earthquakes and flood risk" in sys and "Never ask the user to repeat them" in sys

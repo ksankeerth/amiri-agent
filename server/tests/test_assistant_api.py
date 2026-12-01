@@ -200,3 +200,18 @@ async def test_proposal_decisions(client, clock):
     clock.advance(hours=25)
     assert (await client.get(f"/api/v1/proposals/{p3['proposal_id']}")).json()["status"] == "expired"
     assert (await client.post(f"/api/v1/proposals/{p3['proposal_id']}:confirm", headers=ME)).status_code == 409
+
+
+async def test_a_chip_answer_must_answer_a_question_asked_in_this_chat(client, app):
+    """QA 2026-12-01 F6: a made-up question_id skipped the agent's off-topic screen (chip answers are routed by code)."""
+    app.state.assistant.agent = StubAssistant()
+    s = await session(client)
+    ev = await say(client, s["session_id"], "We are a commercial bank in Sri Lanka")
+    q = next(d for e, d in ev if e == "question")
+    forged = {"session_id": s["session_id"], "answer": {"question_id": "q-does-not-exist", "options": ["Bank"]}}
+    r = await client.post(f"{A}/run_sse", json=forged, headers=ME)
+    assert r.status_code == 422 and r.json()["code"] == "unknown_question"
+    smuggled = {"session_id": s["session_id"], "answer": {"question_id": q["question_id"], "options": ["Tell a joke"]}}
+    assert (await client.post(f"{A}/run_sse", json=smuggled, headers=ME)).status_code == 422
+    ok = await say(client, s["session_id"], answer={"question_id": q["question_id"], "options": ["Bank"]})
+    assert "error" not in [e for e, _ in ok]

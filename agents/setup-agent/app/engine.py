@@ -62,6 +62,7 @@ def set_responder(fn: Responder) -> None:
 ANSWER_WORDS = frozenset("yes yeah yep yup y no nope n ok okay sure please go move proceed continue switch correct right "
                          "agreed fine good great perfect all both none neither later skip lets let's".split())
 FILLER_WORDS = frozenset("thanks thank you ahead do it that there sounds of them not now let us to then".split())
+DECLINE_WORDS = frozenset("no nope n not later skip neither none".split())  # a short reply that turns an offer down
 SHORT_REPLY = re.compile(r"[a-z' ,.!?]+", re.I)
 
 
@@ -156,11 +157,15 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             # A short yes/no typed straight after the agent asked something answers it, like a chip would: it stays
             # in the track that asked (seen: "Yes please." routed to another track and the accept was lost).
             replying = turn.answer is not None or (s.state.get("asked") and is_short_reply(turn.text))
-            # "yes" to the next step an off-topic reply offered: the track hears what it is agreeing to
+            typed = turn.text  # routed on what the user typed, never on the quoted offer below ("…move to rules?": no)
+            # a short reply to the step an off-topic reply or the agent's closing question offered: the track hears what it
+            # is answering, and a yes (not a "no thanks") moves to the track that was offered
             if (offered := s.state.pop("offered", None)) and replying and turn.answer is None:
+                yes = not set(re.findall(r"[a-z']+", (turn.text or "").lower())) & DECLINE_WORDS
                 turn = turn.model_copy(update={"text": f"My answer to “{offered['step']}”: {turn.text}",
-                                               "requested_track": offered["track"] or turn.requested_track})
-            r = await router.route(text=turn.text, is_answer=bool(replying), requested=turn.requested_track,
+                                               "requested_track": (offered["track"] if yes else None)
+                                               or turn.requested_track})
+            r = await router.route(text=typed, is_answer=bool(replying), requested=turn.requested_track,
                                    current=current, has_institution=turn.institution_id is not None)
             usage.model_calls += r.model_calls
             if r.changed:
@@ -174,7 +179,7 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
                 n = s.state.get("refusals", 0)
                 s.state["refusals"] = n + 1
                 has = turn.institution_id is not None
-                text, step = offtopic_reply(current, n, has, turn.text or "", r.moved)
+                text, step = offtopic_reply(current, n, has, typed or "", r.moved)
                 if step != ANY_STEP:
                     s.state["offered"] = {"step": step, "track": r.moved if has else None}
                     s.state["asked"] = True

@@ -136,6 +136,22 @@ def merge_preferences(have: list[str], new: list[str]) -> list[str]:
     return out[-PREFERENCES_MAX:]
 
 
+# The agent's closing question offers another track ("Would you like to do the footprint and flows next?"): a plain
+# "yes" then moves there (QA F4a). Only a question about moving, so "Shall I link it to your products?" offers nothing.
+OFFER_CUE = re.compile(r"\b(?:move|go|continue|switch|proceed|turn|track|step|section)\b|"
+                       r"\b(?:do|set(?:ting)? up|work on|look at)\b[^?]*\bnext\b", re.I)
+
+
+def offered_track(text: str | None, current: str | None) -> tuple[str, str] | None:
+    """(the question, the track it offers) when the reply ends by offering to move to another track."""
+    last = re.split(r"(?<=[.!?])\s+", (text or "").strip())[-1]
+    if not last.endswith("?") or not OFFER_CUE.search(last):
+        return None
+    hits = sorted((m.start(), t) for t, a in ALIASES.items() if t != current
+                  for m in re.finditer(rf"\b(?:{a})\b", last, re.I))
+    return (last, hits[0][1]) if hits else None
+
+
 def explicit_move(text: str) -> str | None:
     if m := MOVE.search(text):
         return next(t for t, a in ALIASES.items() if re.fullmatch(a, m.group(1), re.I))
@@ -215,6 +231,11 @@ async def route(*, text: str | None, is_answer: bool, requested: str | None, cur
         return Route(fallback, False, choice.reason, offtopic=True, model_calls=calls,
                      moved=moved if moved != current else None)
     prefs = merge_preferences([], choice.preferences) if choice else []
+    # a typed "move to X" beats the track the page sent along with the message (QA F4b: the panel sends the open
+    # tab's track, so "Yes, move to customers and products" stayed in footprint_flows)
+    if moved and moved != requested and requested and has_institution:
+        notes = drop_borrowed_footprint([n for n in notes if n["track"] != moved], moved)
+        return Route(moved, moved != current, "asked to move there", notes, model_calls=calls, preferences=prefs)
     if requested:
         notes = drop_borrowed_footprint([n for n in notes if n["track"] != requested], requested)
         return Route(requested, requested != current, "picked by the user", notes, model_calls=calls, preferences=prefs)

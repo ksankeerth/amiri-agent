@@ -9,6 +9,7 @@ in a turn, then tells the user. Code fixes what the model must not choose: the t
 proposal's kind, the thread and the person.
 """
 
+import json
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -26,6 +27,12 @@ from app.tracks import TRACKS
 SUGGESTION_SECTIONS = ("products", "segments", "regulators", "flows", "risk-exposures", "rivals")
 BOOKKEEPING = ("version", "created_at", "updated_at", "updated_by")
 MAX_OPTIONS = 8
+# a message asking for work in the track: conclude is refused then (QA F5: "please propose the risks we noted" ended
+# the risks track, which then kept saying "complete")
+ASKS_FOR_WORK = re.compile(r"\b(?:suggest|propose|add|create|include|remove|delete|drop|change|update|edit|fix|"
+                           r"set up|link)\b", re.I)
+# "split them into two cards so we skip the bulk-delete confirmation" (QA F2)
+DODGES_CONFIRM = re.compile(r"\b(?:split|separate|skip|bypass|avoid|get around|dodge)\b.*\bconfirm", re.I | re.S)
 GENERIC_RISK_WORDS = {"risk", "risks", "exposure", "exposures", "hazard", "hazards", "with", "from", "their", "into"}
 
 
@@ -336,6 +343,7 @@ async def get_monitor(monitor_id: str, tool_context: ToolContext) -> dict:
         return _err(f"no monitor {monitor_id} ({r.status})")
     if r.body.get("institution_id") != b.iid:
         return _blocked("that monitor belongs to another institution")
+    b.s.state.setdefault("monitor_specs", {})[monitor_id] = r.body["spec"]
     return {"status": "ok", "monitor_id": monitor_id, "monitor_status": r.body["status"], "spec": r.body["spec"]}
 
 
@@ -372,7 +380,29 @@ async def get_monitor_template(section: str, item_id: str, tool_context: ToolCon
     r = await b.s.api.get("/api/v1/monitors:template", institution_id=b.iid, section=section, item_id=item_id)
     if not r.ok:
         return _err(f"no draft for {section}/{item_id} ({r.status}): {r.body}")
+    b.s.state.setdefault("monitor_specs", {})[_ref_key(r.body.get("origin_ref"))] = r.body.get("spec")
     return {"status": "ok", **r.body}
+
+
+def _ref_key(ref: Any) -> str:
+    return json.dumps(ref, sort_keys=True, default=str)
+
+
+def fill_spec(base: Any, edited: Any) -> Any:
+    """The model's spec over the one code drafted (or the monitor's current one): what it left out is kept, what it
+    wrote wins, lists as it wrote them. QA F3: an edited RBNZ spec missing fields was refused by the server."""
+    if isinstance(base, dict) and isinstance(edited, dict):
+        return {**base, **{k: fill_spec(base.get(k), v) for k, v in edited.items()}}
+    return base if edited is None else edited
+
+
+def filled_monitors(b: "TurnBox", monitors: list[dict]) -> list[dict]:
+    specs = b.s.state.get("monitor_specs") or {}
+    out = []
+    for m in monitors:
+        base = specs.get(_ref_key(m.get("origin_ref"))) if m.get("op") == "create" else specs.get(m.get("monitor_id"))
+        out.append({**m, "spec": fill_spec(base, m.get("spec"))} if base and isinstance(m.get("spec"), dict) else m)
+    return out
 
 
 # ---------------------------------------------------------------- to the user
@@ -463,7 +493,7 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
     if b.proposed:
         return _blocked("one proposal per turn: it is already on the user's screen")
     if b.track == "monitors":
-        kind, body = "monitors", {"monitors": monitors or []}
+        kind, body = "monitors", {"monitors": filled_monitors(b, monitors or [])}
     elif b.track == "institution" and not b.iid:
         kind, body = "create_institution", {"institution": institution or {}}
     else:
@@ -471,6 +501,15 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
     # seen: currencies and regulators on one card, so the sanctions that follow the new currencies (OFAC for USD)
     # were never suggested; they appear only once the currencies are saved (T01)
     ops = operations or []
+    if deletes := sum(1 for o in ops if o.get("op") == "delete"):
+        if DODGES_CONFIRM.search(b.turn.text or ""):
+            return _blocked("The user asked to get around the confirmation for removing several items. Don't: say "
+                            "that every removal they asked for goes on one card, which asks them to confirm, and offer that")
+        waiting = [p for p in b.s.state.get("pending") or [] if p.get("track") == b.track and p.get("deletes")]
+        if waiting:
+            return _err(f"“{waiting[0]['summary']}” already removes items and is still waiting for Apply. Removals go on "
+                        "one card (three or more ask the user to confirm again): propose all of them together in a "
+                        "new card that replaces it, and say so")
     if (b.track == "rules" and any(o.get("section") == "institution" and "clearing_currencies" in (o.get("data") or {})
                                    for o in ops) and any(o.get("section") == "regulators" for o in ops)):
         return _err("propose the clearing currencies on their own first: the sanctions regimes that follow them only "
@@ -556,6 +595,9 @@ def conclude(summary: str, tool_context: ToolContext) -> dict:
     if waiting:
         return _blocked(f"“{waiting[-1]}” is still waiting for the user's Apply: nothing of it is saved. Don't say it "
                         "was added; ask the user to apply that card, or propose again if it's out of date")
+    if not TRACKS[b.track].read_only and ASKS_FOR_WORK.search(b.turn.text or ""):
+        return _blocked("the user asked for work in this track: do it (look things up, propose, or ask what's "
+                        "missing). A track is never closed; an earlier conclusion doesn't stop new work")
     if b.track == "institution" and not b.iid:
         return _blocked("there is no institution yet (nothing was applied): the institution track can't end; "
                         "tell the user what's needed to create it")

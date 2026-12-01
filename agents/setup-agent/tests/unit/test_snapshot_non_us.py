@@ -8,7 +8,9 @@ change in behaviour.
 
 Intentional changes since: rivals_partners offers rivals with ask_user and code shows a table of each one's why /
 matched_products above the chips (the server's
-deterministic overlap with the saved products) before offering them.
+deterministic overlap with the saved products) before offering them. QA run 2026-12-01: three rules (trust the
+current profile and waiting cards over earlier messages, a track is never closed, never split removals to avoid
+the confirmation) and a plain "No proposals are waiting" line when none are, against stale claims (F5, F9, F10, F2).
 """
 
 import json
