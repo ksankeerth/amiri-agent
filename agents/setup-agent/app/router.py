@@ -132,6 +132,10 @@ OWN_OPERATION = re.compile(r"\b(?:we|we're|we've|we'll|our|ours|us)\b", re.I)
 
 
 def drop_borrowed_footprint(notes: list[dict], track: str) -> list[dict]:
+    # a monitor is about a regulator, rival or hazard; naming one there isn't a new fact for its own track
+    # (live: "Set up a monitor for RBNZ regulatory updates" filed a rules note)
+    if track == "monitors":
+        return [n for n in notes if n["track"] not in ("rules", "rivals_partners", "risks")]
     if track not in ("rivals_partners", "risks"):
         return notes
     return [n for n in notes if n["track"] != "footprint_flows" or OWN_OPERATION.search(n["text"])]

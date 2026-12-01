@@ -10,6 +10,7 @@ proposal's kind, the thread and the person.
 """
 
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -23,6 +24,8 @@ from app.contract import MessageEv, ProposalEv, QuestionEv, TrackConcludedEv, Tu
 from app.server_api import seg
 from app.sessions import Session
 from app.tracks import TRACKS
+
+log = logging.getLogger(__name__)
 
 SUGGESTION_SECTIONS = ("products", "segments", "regulators", "flows", "risk-exposures", "rivals")
 BOOKKEEPING = ("version", "created_at", "updated_at", "updated_by")
@@ -391,9 +394,9 @@ def _ref_key(ref: Any) -> str:
 def fill_spec(base: Any, edited: Any) -> Any:
     """The model's spec over the one code drafted (or the monitor's current one): what it left out is kept, what it
     wrote wins, lists as it wrote them. QA F3: an edited RBNZ spec missing fields was refused by the server."""
-    if isinstance(base, dict) and isinstance(edited, dict):
-        return {**base, **{k: fill_spec(base.get(k), v) for k, v in edited.items()}}
-    return base if edited is None else edited
+    if isinstance(base, dict):  # a section stays a section: live, the model sent "about": "..." to mean "as drafted"
+        return {**base, **{k: fill_spec(base.get(k), v) for k, v in edited.items()}} if isinstance(edited, dict) else base
+    return base if edited is None or edited in ("...", "…") else edited
 
 
 async def filled_monitors(b: "TurnBox", monitors: list[dict]) -> list[dict]:
@@ -590,6 +593,8 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
     b.repairs += 1
     errors = (r.body or {}).get("errors") if isinstance(r.body, dict) else None
     detail = (r.body or {}).get("detail") if isinstance(r.body, dict) else str(r.body)
+    log.warning("proposal refused (%s, %s track): %s %s | sent: %s", r.status, b.track, detail,
+                json.dumps(errors)[:1500], json.dumps(body)[:3000])
     if b.repairs > settings.integer("MAX_REPAIRS"):
         return _blocked("The server refused the proposal again. Don't retry: tell the user plainly what couldn't be "
                         "proposed and why, and that the forms can do it.", detail=detail, errors=errors)

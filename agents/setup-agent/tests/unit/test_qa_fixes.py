@@ -196,3 +196,13 @@ async def test_the_router_reads_a_move_in_any_words_when_off_topic(world):
     evs = await turn(client, sid, requested_track=None, text="Tell me another joke")
     assert "instead?" not in next(d["text"] for e, d in evs if e == "message")  # not a track: no offer
     assert llm.requests == []
+
+
+def test_f3_placeholders_keep_the_drafted_sections():
+    """Live: the model sent {"about": "...", "public": "...", "private": "..."} to mean "as drafted"; refused 3 times."""
+    assert tools.fill_spec(DRAFT, {"about": "...", "public": {"places": "…"}, "alert_level": 6}) == {**DRAFT, "alert_level": 6}
+
+
+def test_a_monitor_naming_a_regulator_files_no_rules_note():
+    notes = [{"track": "rules", "text": "RBNZ regulatory updates"}, {"track": "footprint_flows", "text": "a Dubai branch"}]
+    assert router.drop_borrowed_footprint(notes, "monitors") == notes[1:]
