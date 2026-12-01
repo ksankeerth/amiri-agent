@@ -396,13 +396,31 @@ def fill_spec(base: Any, edited: Any) -> Any:
     return base if edited is None else edited
 
 
-def filled_monitors(b: "TurnBox", monitors: list[dict]) -> list[dict]:
-    specs = b.s.state.get("monitor_specs") or {}
+async def filled_monitors(b: "TurnBox", monitors: list[dict]) -> list[dict]:
+    """Each monitor's spec filled from code's draft (or the monitor's current spec), fetched here when the model
+    didn't (QA live re-test: edited RBNZ specs refused three times without the draft behind them)."""
+    specs = b.s.state.setdefault("monitor_specs", {})
     out = []
     for m in monitors:
-        base = specs.get(_ref_key(m.get("origin_ref"))) if m.get("op") == "create" else specs.get(m.get("monitor_id"))
-        out.append({**m, "spec": fill_spec(base, m.get("spec"))} if base and isinstance(m.get("spec"), dict) else m)
+        key = _ref_key(m.get("origin_ref")) if m.get("op") == "create" else str(m.get("monitor_id"))
+        if key not in specs:
+            specs[key] = await _base_spec(b, m)
+        base = specs.get(key)
+        out.append({**m, "spec": fill_spec(base, m.get("spec"))} if base else m)
     return out
+
+
+async def _base_spec(b: "TurnBox", m: dict) -> dict | None:
+    ref = m.get("origin_ref")
+    if m.get("op") == "create" and isinstance(ref, dict) and ref.get("section") and ref.get("item_id") and b.iid:
+        r = await b.s.api.get("/api/v1/monitors:template", institution_id=b.iid, section=ref["section"],
+                              item_id=ref["item_id"])
+        return r.body.get("spec") if r.ok and isinstance(r.body, dict) else None
+    if m.get("op") == "update" and m.get("monitor_id"):
+        r = await b.s.api.get(f"/api/v1/monitors/{seg(str(m['monitor_id']))}")
+        ok = r.ok and isinstance(r.body, dict) and r.body.get("institution_id") == b.iid
+        return r.body.get("spec") if ok else None
+    return None
 
 
 # ---------------------------------------------------------------- to the user
@@ -493,7 +511,7 @@ async def propose(summary: str, operations: list[dict[str, Any]] | None, institu
     if b.proposed:
         return _blocked("one proposal per turn: it is already on the user's screen")
     if b.track == "monitors":
-        kind, body = "monitors", {"monitors": filled_monitors(b, monitors or [])}
+        kind, body = "monitors", {"monitors": await filled_monitors(b, monitors or [])}
     elif b.track == "institution" and not b.iid:
         kind, body = "create_institution", {"institution": institution or {}}
     else:

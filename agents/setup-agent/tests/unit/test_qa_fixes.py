@@ -119,3 +119,44 @@ async def test_f10_a_declined_card_is_not_described_as_waiting(world):
     evs = await turn(client, sid, text="Add a branch in Singapore.")
     said = " ".join(d["text"] for e, d in evs if e == "message")
     assert "waiting above" not in said and "new card" in said
+
+
+DRAFT = {"about": {"name": "RBNZ: rules and actions", "check_frequency": 60, "kind": "events"},
+         "public": {"tell_me_if": ["RBNZ announces a new rule"], "places": ["NZ"]}}
+
+
+async def test_f3_propose_fetches_the_draft_the_model_skipped(monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from test_track_loop import FakeServer, ScriptedLlm
+
+    from app import engine, track_loop, turn_api
+    from app.sessions import SessionStore
+
+    class Server(FakeServer):
+        def handler(self, request):
+            if request.url.path == "/api/v1/monitors:template":
+                self.requests.append(request)
+                return httpx.Response(200, json={"spec": DRAFT, "origin_ref": {"section": "regulators", "item_id": "rbnz"}})
+            return super().handler(request)
+
+    server, llm = Server(), ScriptedLlm()
+    monkeypatch.setattr(router, "_router", lambda *a: _none())
+    monkeypatch.setattr(engine, "_responder", track_loop.respond)
+    monkeypatch.setattr(track_loop, "_model", lambda: llm)
+    app = FastAPI()
+    app.include_router(turn_api.router)
+    app.state.sessions = SessionStore(transport=httpx.MockTransport(server.handler))
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://agent")
+    llm.script = [[("propose", {"summary": "RBNZ updates", "operations": None, "institution": None, "evidence": None,
+                                "monitors": [{"op": "create", "origin_ref": {"section": "regulators", "item_id": "rbnz"},
+                                              "spec": {"about": {"name": "RBNZ regulatory updates"}}}]})], "Card ready."]
+    sid = await start(client)
+    await turn(client, sid, track="monitors", text="Set up a monitor for RBNZ regulatory updates.")
+    spec = server.posted()[0]["monitors"][0]["spec"]
+    assert spec["about"] == {"name": "RBNZ regulatory updates", "check_frequency": 60, "kind": "events"}
+    assert spec["public"] == DRAFT["public"]
+
+
+async def _none():
+    return None, 1
