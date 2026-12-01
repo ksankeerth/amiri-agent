@@ -10,6 +10,7 @@ import { inst as instApi } from "../../api/institutions";
 import { monitorsApi } from "../../api/monitors";
 import { seriesApi } from "../../api/series";
 import type { NavItem } from "./nav";
+import { eventTitle } from "../../plain";
 
 /** `found`: a selector for the item on the page it leads to (a row, the event's heading), scrolled to and tinted when the page opens. */
 interface Entry { key: string; label: string; to: string; extra?: string; mark?: { glyph: string; word: string }; found?: string }
@@ -36,7 +37,7 @@ async function load(institutionId: string | null): Promise<Lists> {
   const events = got(ev, "events"), monitors = got(mo, "monitors"), series = got(se, "market series"), profile = got(pr, "products");
   const lists: Lists = {
     events: (events ?? []).filter(e => e.world === "live" && e.status === "open")
-      .map(e => ({ key: `e-${e.event_id}`, label: e.title, to: `/events/${encodeURIComponent(e.event_id)}`, mark: TONE_MARK[e.tone], found: "h1.v2-ev-h1" })),
+      .map(e => ({ key: `e-${e.event_id}`, label: eventTitle(e), to: `/events/${encodeURIComponent(e.event_id)}`, mark: TONE_MARK[e.tone], found: "h1.v2-ev-h1" })),
     monitors: (monitors ?? []).filter(m => m.status !== "retired").map(m => ({ key: `m-${m.monitor_id}`, label: m.name, to: `/monitors/${encodeURIComponent(m.monitor_id)}`, found: `[id="mn-row-${m.monitor_id}"]` })),
     series: (series ?? []).map(s => ({ key: `s-${s.series_id}`, label: s.name, extra: s.symbol, to: `/series/${encodeURIComponent(s.series_id)}`, found: `[id="sr-row-${s.series_id}"]` })),
     products: (profile?.sections.products ?? []).filter(p => typeof p.name === "string" && p.name).map(p => ({ key: `p-${p.id}`, label: p.name as string, to: "/institution/products", found: `[id="in-row-${p.id}"]` })),
