@@ -57,17 +57,21 @@ def set_responder(fn: Responder) -> None:
     _responder = fn
 
 
-_SHORT_CORE = (r"yes|yeah|yep|yup|y|no|nope|n|ok|okay|sure|please|go ahead|do it|sounds good|correct|"
-               r"right|agreed|fine|all of them|all|both|none|neither|not now|later|skip")
-SHORT_REPLY = re.compile(
-    rf"^\s*(?:{_SHORT_CORE})(?:[\s,]+(?:please|thanks|thank you|go ahead|do it))*\s*[.!?]*\s*$",
-    re.I,
-)
+# A short reply is made only of these words ("ok sure", "yes move", "sure, let's do it", "no thanks"), with at least one
+# answering word; any other word ("yes tell me a joke", "sure, add Kerala") makes it a message for the router.
+ANSWER_WORDS = frozenset("yes yeah yep yup y no nope n ok okay sure please go move proceed continue switch correct right "
+                         "agreed fine good great perfect all both none neither later skip lets let's".split())
+FILLER_WORDS = frozenset("thanks thank you ahead do it that there sounds of them not now let us to then".split())
+SHORT_REPLY = re.compile(r"[a-z' ,.!?]+", re.I)
 
 
 def is_short_reply(text: str | None) -> bool:
     """A pure short yes/no/ok/both/none reply (never a longer sentence starting with 'please ...' or 'sure ...')."""
-    return bool(text) and len(text) <= 60 and bool(SHORT_REPLY.fullmatch(text))
+    text = (text or "").replace("’", "'").strip()
+    if not text or len(text) > 60 or not SHORT_REPLY.fullmatch(text):
+        return False
+    words = re.findall(r"[a-z']+", text.lower())
+    return bool(words) and set(words) <= ANSWER_WORDS | FILLER_WORDS and bool(set(words) & ANSWER_WORDS)
 
 
 # The off-topic reply is code's, never a model's (the off-topic text reaches no model). It names what it won't do when

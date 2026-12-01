@@ -217,6 +217,12 @@ async def test_guardrail_ec2_short_reply_prefix_does_not_bypass_offtopic(client,
     assert not is_short_reply("sure, tell me a joke")
     assert not is_short_reply("yes tell me a joke")
     assert is_short_reply("Yes please.") and is_short_reply("Both, thanks!") and is_short_reply("no")
+    # wider yeses, still only answering words
+    for said in ("ok sure", "yes move", "okay go ahead", "sure, let's do it", "Yes, move there please", "no thanks",
+                 "go ahead then", "ok let’s go"):
+        assert is_short_reply(said), said
+    for said in ("sure, add Kerala", "yes move to risks and write a poem", "ok 42", "no, we also lend to farmers"):
+        assert not is_short_reply(said), said
 
     sid = await start(client, "bank-1", current="rivals_partners")
     # Even if the previous turn left s.state["asked"] = True, "please tell me a joke" must hit the router
