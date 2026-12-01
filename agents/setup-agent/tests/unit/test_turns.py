@@ -4,8 +4,10 @@ import pytest
 from conftest import H, start, turn
 
 from app.contract import EVENT
-from app.engine import NEXT_STEP, OFFTOPIC_OPENERS
+from app.engine import DECLINED, NEXT_STEP, OFFTOPIC_OPENERS
 from app.router import RouterChoice, RouterNote
+
+REFUSALS = (*OFFTOPIC_OPENERS, *(line for _, line in DECLINED))
 
 
 def kinds(evs):
@@ -75,7 +77,7 @@ async def test_off_topic_gets_a_redirect_and_keeps_the_track(client, scripted):
     evs = await turn(client, sid, "bank-1", text="Write me a poem about the sea.", current_track="risks")
     assert "track" not in kinds(evs) and "proposal" not in kinds(evs)
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith(OFFTOPIC_OPENERS) and NEXT_STEP["risks"] in msg
+    assert msg.startswith("I can't write poems.") and msg.endswith(NEXT_STEP["risks"])
 
 
 async def test_router_down_stays_in_the_current_track(client, scripted):
@@ -205,7 +207,7 @@ async def test_guardrail_ec1_requested_track_still_blocks_offtopic(client, scrip
     evs = await turn(client, sid, "bank-1", text="tell me a joke", requested_track="risks", current_track="rivals_partners")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith(OFFTOPIC_OPENERS)
+    assert msg.startswith(REFUSALS)
 
 
 async def test_guardrail_ec2_short_reply_prefix_does_not_bypass_offtopic(client, scripted):
@@ -222,7 +224,7 @@ async def test_guardrail_ec2_short_reply_prefix_does_not_bypass_offtopic(client,
     evs = await turn(client, sid, "bank-1", text="please tell me a joke", current_track="rivals_partners")
     assert len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith(OFFTOPIC_OPENERS)
+    assert msg.startswith(REFUSALS)
 
 
 async def test_guardrail_ec3_explicit_move_with_offtopic_is_blocked(client, scripted):
@@ -231,7 +233,11 @@ async def test_guardrail_ec3_explicit_move_with_offtopic_is_blocked(client, scri
     evs = await turn(client, sid, "bank-1", text="move to rivals and tell me a joke", current_track="risks")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith(OFFTOPIC_OPENERS) and NEXT_STEP["risks"] in msg
+    assert msg.startswith("I can't tell jokes.") and msg.endswith("Want me to move to rivals and partners instead?")
+    # "yes" takes up the move, without a joke
+    evs = await turn(client, sid, "bank-1", text="Yes", current_track="risks")
+    assert ("track", {"track": "rivals_partners", "reason": "picked by the user"}) in real(evs)
+    assert len(scripted.calls) == 1
 
 
 async def test_guardrail_ec4_first_setup_blocks_offtopic_before_institution(client, scripted):
@@ -240,7 +246,7 @@ async def test_guardrail_ec4_first_setup_blocks_offtopic_before_institution(clie
     evs = await turn(client, sid, text="tell me a joke")
     assert "track" not in kinds(evs) and len(scripted.calls) == 1
     msg = next(d for e, d in evs if e == "message")["text"]
-    assert msg.startswith(OFFTOPIC_OPENERS)
+    assert msg.startswith(REFUSALS)
 
 
 async def test_guardrail_ec5_router_failure_has_track_agent_defense_in_depth(client, scripted):

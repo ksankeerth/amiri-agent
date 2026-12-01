@@ -70,14 +70,29 @@ def is_short_reply(text: str | None) -> bool:
     return bool(text) and len(text) <= 60 and bool(SHORT_REPLY.fullmatch(text))
 
 
-# The off-topic reply is code's, never a model's (the off-topic text reaches no model): an opener that rotates, so
-# two refusals in a row don't read the same, and one real next step for the track the user is on, offered as a
-# question a plain "yes" can accept (_turn passes the offer to the track as what was answered).
+# The off-topic reply is code's, never a model's (the off-topic text reaches no model). It names what it won't do when
+# code recognises the request (a fixed list, never the user's or a model's words), rotates its wording so two in a row
+# don't read the same, and ends with one real next step a plain "yes" can accept: moving to the track the user also
+# asked for, or the current track's next job (_turn passes the offer to the track as what was answered).
 OFFTOPIC_OPENERS = (
     "That's outside what I can help with here.",
     "I can't help with that one; I'm only here to set up Amiri Agent for your institution.",
     "That's not something I can do. I only work on your institution's setup.",
     "I'll leave that one, since it isn't part of your setup.",
+)
+DECLINED = (  # (what the message asks for, what to say): the first match wins
+    (re.compile(r"\bjokes?\b|\bfunny\b", re.I), "I can't tell jokes."),
+    (re.compile(r"\bpoems?\b|\bpoetry\b|\bhaiku\b|\blimerick\b", re.I), "I can't write poems."),
+    (re.compile(r"\bstor(?:y|ies)\b|\bfairy ?tale\b", re.I), "I can't write stories."),
+    (re.compile(r"\bsongs?\b|\blyrics\b|\brap\b", re.I), "I can't write songs."),
+    (re.compile(r"\bcode\b|\bpython\b|\bjavascript\b|\bsql\b|\bscript\b|\bprogram\b", re.I), "I can't help with code."),
+    (re.compile(r"\brecipes?\b|\bcook(?:ing)?\b", re.I), "I can't help with recipes."),
+    (re.compile(r"\bweather\b", re.I), "I can't check the weather."),
+)
+ONLY_SETUP = (
+    "I only work on your institution's setup.",
+    "I'm only here to set up Amiri Agent for your institution.",
+    "I can only help with your institution's setup.",
 )
 NEXT_STEP = {
     "institution": "Want to check your name, home country, currency or type?",
@@ -93,10 +108,18 @@ FIRST_STEP = "Tell me your institution's name, whether it's a bank or an insurer
 ANY_STEP = "What would you like to set up next?"
 
 
-def offtopic_reply(track: str | None, n: int = 0, has_institution: bool = True) -> tuple[str, str]:
+def offtopic_reply(track: str | None, n: int = 0, has_institution: bool = True, text: str = "",
+                   moved: str | None = None) -> tuple[str, str]:
     """The n-th refusal of the session: (the reply, the next step it offers)."""
-    step = NEXT_STEP.get(track or "", ANY_STEP) if has_institution else FIRST_STEP
-    return f"{OFFTOPIC_OPENERS[n % len(OFFTOPIC_OPENERS)]} {step}", step
+    said = next((line for p, line in DECLINED if p.search(text or "")), None)
+    lead = f"{said} {ONLY_SETUP[n % len(ONLY_SETUP)]}" if said else OFFTOPIC_OPENERS[n % len(OFFTOPIC_OPENERS)]
+    if not has_institution:
+        step = FIRST_STEP
+    elif moved in TRACKS:
+        step = f"Want me to move to {TRACKS[moved].label.lower()} instead?"
+    else:
+        step = NEXT_STEP.get(track or "", ANY_STEP)
+    return f"{lead} {step}", step
 
 
 async def run_turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
@@ -131,7 +154,8 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             replying = turn.answer is not None or (s.state.get("asked") and is_short_reply(turn.text))
             # "yes" to the next step an off-topic reply offered: the track hears what it is agreeing to
             if (offered := s.state.pop("offered", None)) and replying and turn.answer is None:
-                turn = turn.model_copy(update={"text": f"My answer to “{offered}”: {turn.text}"})
+                turn = turn.model_copy(update={"text": f"My answer to “{offered['step']}”: {turn.text}",
+                                               "requested_track": offered["track"] or turn.requested_track})
             r = await router.route(text=turn.text, is_answer=bool(replying), requested=turn.requested_track,
                                    current=current, has_institution=turn.institution_id is not None)
             usage.model_calls += r.model_calls
@@ -145,9 +169,11 @@ async def _turn(s: Session, turn: TurnIn) -> AsyncIterator[BaseModel]:
             if r.offtopic:
                 n = s.state.get("refusals", 0)
                 s.state["refusals"] = n + 1
-                text, step = offtopic_reply(current, n, turn.institution_id is not None)
+                has = turn.institution_id is not None
+                text, step = offtopic_reply(current, n, has, turn.text or "", r.moved)
                 if step != ANY_STEP:
-                    s.state["offered"], s.state["asked"] = step, True
+                    s.state["offered"] = {"step": step, "track": r.moved if has else None}
+                    s.state["asked"] = True
                 yield MessageEv(text=text)
             else:
                 async for ev in _responder(s, turn, r, usage):

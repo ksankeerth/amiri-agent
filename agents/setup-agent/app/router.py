@@ -56,6 +56,7 @@ class Route:
     offtopic: bool = False
     model_calls: int = 0
     preferences: list[str] = field(default_factory=list)  # session-wide constraints the user stated
+    moved: str | None = None  # off-topic but also asked to move ("go to products and tell me a joke"): offered instead
 
 
 ROUTER_PROMPT = """You route one message in the setup chat of Amiri Agent, a risk tool for a bank or insurer.
@@ -211,7 +212,8 @@ async def route(*, text: str | None, is_answer: bool, requested: str | None, cur
              if n.track in TRACK_IDS and n.text.strip()]
     if choice and choice.track == "offtopic":
         fallback = current or ("institution" if not has_institution else "question")
-        return Route(fallback, False, choice.reason, offtopic=True, model_calls=calls)
+        return Route(fallback, False, choice.reason, offtopic=True, model_calls=calls,
+                     moved=moved if moved != current else None)
     prefs = merge_preferences([], choice.preferences) if choice else []
     if requested:
         notes = drop_borrowed_footprint([n for n in notes if n["track"] != requested], requested)
