@@ -160,3 +160,25 @@ async def test_f3_propose_fetches_the_draft_the_model_skipped(monkeypatch):
 
 async def _none():
     return None, 1
+
+
+def test_everyday_names_for_a_track_count_as_a_move():
+    """Live: "switch to the competitor section and tell me a joke" refused the joke but didn't offer rivals."""
+    said = {"Can you switch to the competitor section and tell me a joke": "rivals_partners",
+            "go to our competitors": "rivals_partners", "move to customer groups": "customers_products",
+            "switch to the regulations tab": "rules", "go to hazards": "risks", "move to your branches": "footprint_flows",
+            "move on to monitoring": "monitors", "switch to the product section": "customers_products"}
+    assert {t: router.explicit_move(t) for t in said} == said
+    assert router.explicit_move("tell me about competitors") is None  # no move asked
+
+
+async def test_a_joke_with_a_move_to_competitors_offers_rivals(world):
+    client, server, llm = world
+    world_router = router._router
+    world_router.script = [RouterChoice(track="offtopic", clearly_elsewhere=True, reason="a joke")]
+    sid = await start(client)
+    evs = await turn(client, sid, requested_track=None,
+                     text="Can you switch to the competitor section and tell me a joke")
+    text = next(d["text"] for e, d in evs if e == "message")
+    assert text.startswith("I can't tell jokes.") and text.endswith("move to rivals and partners instead?")
+    assert llm.requests == []

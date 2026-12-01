@@ -87,10 +87,17 @@ RouterFn = Callable[[str, str | None, bool], Awaitable[tuple[RouterChoice | None
 
 # "move on to risks", "proceed to monitors", "switch to the rules track": an explicit move needs no model.
 # Seen: "Yes, please proceed to risks" stayed in rivals_partners twice, and that track can't switch.
-ALIASES = {"institution": r"institution", "footprint_flows": r"footprint|flows", "customers_products":
-           r"customers|products|segments", "rules": r"rules|regulators|sanctions", "rivals_partners": r"rivals|partners",
-           "risks": r"risks?", "monitors": r"monitors?", "verification": r"verification|verify"}
-MOVE = re.compile(r"\b(?:move on|move|go|proceed|switch|skip|jump|continue|on)(?: on)? to (?:the )?(" +
+# The words people use for each track. Seen: "switch to the competitor section and tell me a joke" refused the joke
+# but offered nothing, as "competitor" wasn't a rivals word.
+ALIASES = {"institution": r"institution|bank details|insurer details",
+           "footprint_flows": r"footprint|flows?|branch(?:es)?|watch[- ]?places?|locations?",
+           "customers_products": r"customers?(?: groups?| segments?)?|products?|segments?",
+           "rules": r"rules|regulators?|regulations?|sanctions|compliance",
+           "rivals_partners": r"rivals?|partners?|competitors?|competition|counterpart(?:y|ies)|reinsurers?",
+           "risks": r"risks?(?: exposures?)?|hazards?",
+           "monitors": r"monitors?|monitoring",
+           "verification": r"verification|verify"}
+MOVE = re.compile(r"\b(?:move on|move|go|proceed|switch|skip|jump|continue|on)(?: on)? to (?:the |our |your )?(" +
                   "|".join(ALIASES.values()) + r")\b", re.I)
 
 
