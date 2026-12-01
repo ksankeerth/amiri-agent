@@ -182,3 +182,17 @@ async def test_a_joke_with_a_move_to_competitors_offers_rivals(world):
     text = next(d["text"] for e, d in evs if e == "message")
     assert text.startswith("I can't tell jokes.") and text.endswith("move to rivals and partners instead?")
     assert llm.requests == []
+
+
+async def test_the_router_reads_a_move_in_any_words_when_off_topic(world):
+    """No track word in it: the router flags off-topic and names the track it asks for; the refusal offers it."""
+    client, server, llm = world
+    router._router.script = [RouterChoice(offtopic=True, track="rivals_partners", clearly_elsewhere=True, reason="joke"),
+                             RouterChoice(offtopic=True, track="footprint_flows", clearly_elsewhere=False, reason="joke")]
+    sid = await start(client)
+    evs = await turn(client, sid, requested_track=None,
+                     text="Take me to where we list who we compete with, and tell me a joke")
+    assert next(d["text"] for e, d in evs if e == "message").endswith("move to rivals and partners instead?")
+    evs = await turn(client, sid, requested_track=None, text="Tell me another joke")
+    assert "instead?" not in next(d["text"] for e, d in evs if e == "message")  # not a track: no offer
+    assert llm.requests == []
